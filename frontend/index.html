@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>ChronoForense | Linha do tempo forense</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/theme-pcmg.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/components.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">ChronoForense</span>
+      <span class="brand-sub">Linha do tempo forense de múltiplos dispositivos</span>
+    </div>
+    <label class="field">Caso
+      <select id="case-select" class="input" aria-label="Caso aberto"></select>
+    </label>
+    <button type="button" class="btn ghost" id="btn-new-case" title="Novo caso">Novo caso</button>
+    <button type="button" class="btn ghost" id="btn-case-settings" title="Propriedades do caso">Propriedades</button>
+    <span class="titlebar-spacer"></span>
+    <label class="field">Exibir em
+      <select id="tz-select" class="input" aria-label="Fuso horário de exibição"></select>
+    </label>
+  </header>
+
+  <nav class="toolbar" id="toolbar" aria-label="Filtros e ações">
+    <div class="search">
+      <input type="search" id="search" class="input" placeholder="Buscar no registro e na tradução (Ctrl+F)" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="seg" role="radiogroup" aria-label="Tipo de evento">
+      <button type="button" class="seg-btn on" data-kind="all" role="radio" aria-checked="true">Tudo <span class="count" data-count="total">0</span></button>
+      <button type="button" class="seg-btn" data-kind="user" role="radio" aria-checked="false">Usuário <span class="count" data-count="user">0</span></button>
+      <button type="button" class="seg-btn" data-kind="system" role="radio" aria-checked="false">Sistema <span class="count" data-count="system">0</span></button>
+    </div>
+    <select id="category-filter" class="input" aria-label="Categoria"><option value="">Todas as categorias</option></select>
+    <div class="range">
+      <input type="datetime-local" step="1" id="range-start" class="input" aria-label="Início do intervalo">
+      <span class="muted">→</span>
+      <input type="datetime-local" step="1" id="range-end" class="input" aria-label="Fim do intervalo">
+    </div>
+    <div class="chips" id="active-filters" aria-live="polite"></div>
+    <span class="grow"></span>
+    <button type="button" class="btn" id="btn-ingest">Ingerir evidências</button>
+    <button type="button" class="btn ghost" id="btn-links">Vínculos</button>
+    <button type="button" class="btn ghost" id="btn-map">Mapa</button>
+    <div class="menu">
+      <button type="button" class="btn ghost" id="btn-export" aria-haspopup="menu" aria-expanded="false">Exportar ▾</button>
+      <div class="menu-list" id="export-menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-export="csv">CSV da linha do tempo (filtro atual)</button>
+        <button type="button" role="menuitem" data-export="kml">KML das posições GNSS (filtro atual)</button>
+        <button type="button" role="menuitem" data-export="report.html">Relatório do caso (HTML)</button>
+        <button type="button" role="menuitem" data-export="report.json">Relatório do caso (JSON)</button>
+      </div>
+    </div>
+  </nav>
+
+  <div class="workspace" id="workspace">
+    <aside class="pane" aria-label="Árvore do caso">
+      <div class="pane-head"><span class="grow">Caso</span><button type="button" class="icon-btn" id="btn-alerts" title="Alertas de ingestão">Alertas</button></div>
+      <div class="pane-body tree" id="case-tree" role="tree"></div>
+    </aside>
+    <div class="splitter splitter-v" data-split="tree" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Redimensionar árvore"></div>
+
+    <section class="main" id="main">
+      <div class="pane histogram-pane">
+        <div class="pane-head">
+          <span>Atividade no tempo</span>
+          <span class="legend"><i class="sw user"></i>Usuário <i class="sw system"></i>Sistema</span>
+          <span class="grow"></span>
+          <span class="muted" id="histo-range"></span>
+          <button type="button" class="icon-btn" id="histo-reset" title="Limpar intervalo" hidden>Limpar intervalo</button>
+        </div>
+        <div class="histogram" id="histogram" title="Clique para saltar; arraste para filtrar um intervalo">
+          <canvas id="histo-canvas" aria-label="Histograma de eventos"></canvas>
+          <div class="histo-tip" id="histo-tip" hidden></div>
+        </div>
+      </div>
+      <div class="splitter splitter-h" data-split="histo" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Redimensionar histograma"></div>
+
+      <div class="pane results-pane">
+        <div class="results" id="results" tabindex="0" role="grid" aria-label="Eventos" aria-rowcount="0">
+          <div class="results-scroll" id="results-scroll">
+            <div class="results-head" role="row" id="results-head"></div>
+            <div class="results-spacer" id="results-spacer"></div>
+            <div class="results-rows" id="results-rows"></div>
+          </div>
+          <div class="empty" id="results-empty" hidden></div>
+        </div>
+      </div>
+      <div class="splitter splitter-h" data-split="viewer" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Redimensionar visualizador"></div>
+
+      <div class="pane viewer" id="viewer">
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab on" role="tab" data-tab="translation" aria-selected="true">Tradução</button>
+          <button type="button" class="tab" role="tab" data-tab="context" aria-selected="false">Contexto bruto</button>
+          <button type="button" class="tab" role="tab" data-tab="correlation" aria-selected="false">Correlação ±<span id="tab-window">5</span> min</button>
+          <button type="button" class="tab" role="tab" data-tab="metadata" aria-selected="false">Metadados / Hash</button>
+          <span class="grow"></span>
+          <button type="button" class="btn small ghost" id="btn-bookmark" disabled title="Marcar/desmarcar favorito (B)">☆ Favorito</button>
+        </div>
+        <div class="pane-body viewer-body" id="viewer-body" role="tabpanel">
+          <p class="empty-hint">Selecione um evento na tabela (↑/↓ para navegar).</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="statusbar" id="statusbar">
+    <span id="status-case">Nenhum caso aberto</span>
+    <span id="status-count"></span>
+    <span class="grow" id="status-msg"></span>
+    <span id="status-tz"></span>
+    <span class="muted">Processamento local · 127.0.0.1</span>
+  </footer>
+</div>
+
+<dialog class="dialog" id="dlg-case" aria-labelledby="dlg-case-title">
+  <form method="dialog" class="dialog-form" id="case-form">
+    <header class="dialog-head"><h2 id="dlg-case-title">Novo caso</h2><button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+    <div class="dialog-body form-grid">
+      <label>Nome do caso<input class="input" name="name" required maxlength="200" autocomplete="off"></label>
+      <label>Descrição<textarea class="input" name="description" rows="3" maxlength="4000"></textarea></label>
+      <label>Fuso de origem dos logs sem fuso
+        <select class="input" name="source_tz" id="case-source-tz"></select>
+      </label>
+      <p class="hint">Aplicado a registros que não declaram fuso. Dispositivos com fuso detectado (ex.: chave TimeZone do iOS ou do registro do Windows) ou ajustado manualmente têm prioridade. Alterar o fuso recalcula esses eventos.</p>
+    </div>
+    <footer class="dialog-foot">
+      <button type="button" class="btn danger ghost" id="btn-delete-case" hidden>Excluir caso</button>
+      <span class="grow"></span>
+      <button type="button" class="btn ghost" data-close>Cancelar</button>
+      <button type="submit" class="btn" id="case-submit">Criar</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog" id="dlg-device" aria-labelledby="dlg-device-title">
+  <form method="dialog" class="dialog-form" id="device-form">
+    <header class="dialog-head"><h2 id="dlg-device-title">Fuso do dispositivo</h2><button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+    <div class="dialog-body form-grid">
+      <p id="device-tz-info" class="hint"></p>
+      <label>Fuso de origem manual
+        <select class="input" name="source_tz" id="device-source-tz"></select>
+      </label>
+    </div>
+    <footer class="dialog-foot">
+      <span class="grow"></span>
+      <button type="button" class="btn ghost" data-close>Cancelar</button>
+      <button type="submit" class="btn">Aplicar e recalcular</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog wide" id="dlg-ingest" aria-labelledby="dlg-ingest-title">
+  <div class="dialog-form">
+    <header class="dialog-head"><h2 id="dlg-ingest-title">Ingerir evidências</h2><button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+    <div class="dialog-body">
+      <div class="dropzone" id="dropzone" tabindex="0">
+        <strong>Arraste arquivos, pastas ou .zip para cá</strong>
+        <span class="muted">Cada pasta de primeiro nível vira um dispositivo (ex.: <code>android/</code>, <code>iphone/</code>, <code>windows/</code>).</span>
+        <span class="actions">
+          <label class="btn ghost small">Selecionar arquivos<input type="file" id="pick-files" multiple hidden></label>
+          <label class="btn ghost small">Selecionar pasta<input type="file" id="pick-folder" webkitdirectory multiple hidden></label>
+        </span>
+      </div>
+      <div class="ingest-list" id="ingest-list"></div>
+      <div class="progress" id="ingest-progress" hidden>
+        <div class="progress-bar"><div class="progress-fill" id="ingest-fill"></div></div>
+        <span class="muted" id="ingest-msg"></span>
+      </div>
+      <div class="ingest-result" id="ingest-result" hidden></div>
+      <p class="hint">Os arquivos são copiados para o diretório de dados local, com SHA-256 e manifesto de cadeia de custódia. Nada sai deste computador.</p>
+    </div>
+    <footer class="dialog-foot">
+      <button type="button" class="btn ghost" id="ingest-clear">Limpar lista</button>
+      <span class="grow"></span>
+      <button type="button" class="btn ghost" data-close>Fechar</button>
+      <button type="button" class="btn" id="ingest-start" disabled>Ingerir</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog class="dialog wide" id="dlg-links" aria-labelledby="dlg-links-title">
+  <div class="dialog-form">
+    <header class="dialog-head">
+      <h2 id="dlg-links-title">Vínculos entre dispositivos</h2>
+      <label class="field">Janela de co-ocorrência ±
+        <input type="number" class="input narrow" id="links-window" min="1" max="1440" step="1" value="5"> min
+      </label>
+      <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
+    </header>
+    <div class="dialog-body" id="links-body"></div>
+    <footer class="dialog-foot">
+      <span class="hint grow">Escala: <span class="badge forte">FORTE</span> identificador único compartilhado (IMEI, UDID, serial USB, MAC fixo) ou soma ≥ 3 · <span class="badge moderado">MODERADO</span> soma 2 · <span class="badge fraco">FRACO</span> soma ≤ 1. Clique num vínculo para filtrar os eventos.</span>
+      <button type="button" class="btn ghost" data-close>Fechar</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog class="dialog wide" id="dlg-map" aria-labelledby="dlg-map-title">
+  <div class="dialog-form">
+    <header class="dialog-head"><h2 id="dlg-map-title">Posições GNSS</h2><span class="muted" id="map-count"></span><button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+    <div class="dialog-body map-body">
+      <div class="map-offline" id="map-offline"></div>
+      <div class="map-online" id="map-online" hidden></div>
+      <div class="map-table" id="map-table"></div>
+    </div>
+    <footer class="dialog-foot">
+      <span class="hint grow" id="map-hint">Visualização offline: nenhuma requisição externa. O mapa online baixa imagens do OpenStreetMap e revela a região investigada a terceiros.</span>
+      <button type="button" class="btn ghost" id="map-online-btn">Carregar mapa online…</button>
+      <button type="button" class="btn ghost" data-close>Fechar</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog class="dialog wide" id="dlg-alerts" aria-labelledby="dlg-alerts-title">
+  <div class="dialog-form">
+    <header class="dialog-head"><h2 id="dlg-alerts-title">Alertas, fontes e manifestos</h2><button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button></header>
+    <div class="dialog-body" id="alerts-body"></div>
+    <footer class="dialog-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Fechar</button></footer>
+  </div>
+</dialog>
+</body>
+</html>

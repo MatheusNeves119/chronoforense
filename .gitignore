@@ -1,0 +1,92 @@
+# ---------------------------------------------------------------------------
+# Evidências: NUNCA versionar dados reais de casos.
+# ---------------------------------------------------------------------------
+data/
+sample_data/
+exports/
+evidencias/
+evidence/
+casos/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.tgz
+*.gz
+*.e01
+*.ex01
+*.dd
+*.raw
+*.img
+*.aff4
+*.ufdr
+*.tar.zst
+
+# logs e extrações de dispositivos
+*.log
+*.txt
+*.evtx
+*.ips
+*.plist
+*.pcap
+*.pcapng
+*.kml
+*.kmz
+*.csv
+logcat*
+dumpsys*
+bugreport*
+dumpstate*
+sysdiagnose*
+
+# hives do registro do Windows e seus logs de transação
+*.LOG
+*.LOG1
+*.LOG2
+*.regtrans-ms
+*.blf
+**/SAM
+**/SYSTEM
+**/SOFTWARE
+**/SECURITY
+**/NTUSER.DAT
+**/UsrClass.dat
+**/Amcache.hve
+*.hve
+*.dat
+
+# exceções: arquivos do próprio projeto
+!requirements.txt
+!docs/**/*.txt
+!tests/fixtures/**
+
+# ---------------------------------------------------------------------------
+# Python / ferramentas
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.env
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# editores / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

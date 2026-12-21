@@ -1,0 +1,107 @@
+/* Estação de trabalho: barra de título, barra de ferramentas, árvore | área principal, barra de status. */
+:root {
+  --tree-w: 280px;
+  --histo-h: 120px;
+  --viewer-h: 300px;
+  --splitter: 5px;
+}
+
+.app {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 12px;
+  background: var(--card);
+  border-bottom: 2px solid var(--acc);
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.brand-mark {
+  width: 4px;
+  height: 18px;
+  align-self: center;
+  background: var(--acc);
+}
+
+.brand-name { font-weight: 700; font-size: 15px; letter-spacing: .02em; }
+.brand-sub { color: var(--mut); font-size: 11px; }
+
+.titlebar-spacer { flex: 1; }
+
+.titlebar .field { display: flex; align-items: center; gap: 6px; color: var(--mut); }
+
+.workspace {
+  display: grid;
+  grid-template-columns: var(--tree-w) var(--splitter) 1fr;
+  min-height: 0;
+}
+
+.pane { display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--card); }
+
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--pan);
+  color: var(--mut);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.pane-head .grow { flex: 1; }
+.pane-body { flex: 1; min-height: 0; overflow: auto; }
+
+.main {
+  display: grid;
+  grid-template-rows: var(--histo-h) var(--splitter) 1fr var(--splitter) var(--viewer-h);
+  min-height: 0;
+  min-width: 0;
+}
+
+.splitter { background: var(--line); transition: background .12s; }
+.splitter:hover, .splitter.dragging { background: var(--acc); }
+.splitter-v { cursor: col-resize; }
+.splitter-h { cursor: row-resize; }
+
+body.resizing { user-select: none; }
+body.resizing.col { cursor: col-resize; }
+body.resizing.row { cursor: row-resize; }
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 3px 12px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  color: var(--mut);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.statusbar .grow { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.statusbar strong { color: var(--ink); font-weight: 600; }
+
+@media (max-width: 900px) {
+  :root { --tree-w: 200px; }
+  .brand-sub { display: none; }
+}

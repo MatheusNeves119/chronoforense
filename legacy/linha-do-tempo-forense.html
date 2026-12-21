@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Linha do tempo forense</title>
+<meta name="claude:search" content="Ferramenta de análise forense de logs: arraste arquivos, pastas ou um .zip e ela junta tudo numa única linha do tempo ordenada por data e hora, com conversão real de fuso (America/Sao_Paulo, UTC e outros). Separa eventos de sistema de eventos de uso do usuário, traduz cada linha de log para português simples (coluna 'O que significa'), marca rede, localização, segurança e erros, e aponta identificadores (MAC, IP, IMEI) que aparecem em mais de um dispositivo.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Paleta inspirada nas cores da PCMG: preto e amarelo-ouro */
+:root{color-scheme:dark;
+  --bg:#0A0A0B;--card:#121215;--pan:#1C1C21;--line:#2D2D34;
+  --ink:#F4F4F5;--mut:#A1A1AA;
+  --acc:#F2C900;--acc-h:#D9B300;--on-acc:#0A0A0B;
+  --sys:#2E2E36;--sys-ink:#E4E4E7;--sys-line:#52525B;--sys-bar:#52525B;
+  --sel:rgba(242,201,0,.10);--hl:rgba(242,201,0,.22)}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--bg);scrollbar-color:#3F3F46 var(--card)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+::selection{background:var(--acc);color:var(--on-acc)}
+h1,h2,h3{font-family:Inter,system-ui,sans-serif;font-weight:700;letter-spacing:-.01em;line-height:1.1;margin:0}
+.mono,code{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.wrap{max-width:1600px;margin:0 auto;padding:0 20px}
+::-webkit-scrollbar{width:12px;height:12px}
+::-webkit-scrollbar-track{background:var(--card)}
+::-webkit-scrollbar-thumb{background:#3F3F46;border:3px solid var(--card);border-radius:8px}
+::-webkit-scrollbar-thumb:hover{background:var(--sys-line)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--card);border-top:4px solid var(--acc);border-bottom:1px solid var(--line)}
+header .wrap{display:flex;gap:20px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;padding-top:18px;padding-bottom:16px}
+.tab{display:inline-block;background:var(--acc);color:var(--on-acc);font-weight:800;font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:3px 10px;margin-bottom:10px}
+h1{font-size:clamp(28px,3.6vw,42px);font-weight:800}
+header p{margin:8px 0 0;color:var(--mut);max-width:72ch}
+header p .cu{color:var(--acc)}header p .cs{color:var(--sys-ink);background:var(--sys);border:1px solid var(--sys-line);padding:0 5px;white-space:nowrap}
+#drop{flex:1 1 420px;max-width:560px;border:2px dashed var(--sys-line);background:var(--pan);padding:16px 18px;text-align:center}
+#drop.over{background:rgba(242,201,0,.08);border-color:var(--acc)}
+#drop strong{display:block;font-size:17px}
+#drop .btns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+.b{border:1px solid var(--line);background:var(--pan);color:var(--ink);padding:9px 14px;min-height:40px;font-weight:600;font-size:14px}
+.b:hover{border-color:var(--acc)}
+.b.pri{background:var(--acc);color:var(--on-acc);border-color:var(--acc)}
+.b.pri:hover{background:var(--acc-h);border-color:var(--acc-h)}
+#prog{height:4px;background:var(--line);margin-top:10px;display:none}#prog i{display:block;height:100%;width:0;background:var(--acc)}
+#status{font-size:13px;color:var(--mut);margin-top:6px;min-height:1.3em}
+</style>
+<header><div class="wrap">
+  <div>
+    <span class="tab">Protótipo · TCC</span>
+    <h1>Linha do tempo forense unificada</h1>
+    <p>Junta logs de vários dispositivos, ordena tudo por data e hora (com conversão real de fuso), traduz cada linha para português simples e separa o que é <b class="cu">uso do usuário</b> do que é <b class="cs">atividade do sistema</b>, para correlacionar eventos entre aparelhos.</p>
+  </div>
+  <div id="drop">
+    <strong>Arraste aqui arquivos, pastas ou um .zip de logs</strong>
+    <span style="font-size:13px;color:var(--mut)">Tudo é processado no seu navegador; nada é enviado.</span>
+    <div class="btns">
+      <button class="b pri" id="bFiles">Escolher arquivos / .zip</button>
+      <button class="b" id="bDir">Escolher pasta</button>
+    </div>
+    <input type="file" id="inFiles" multiple hidden>
+    <input type="file" id="inDir" webkitdirectory multiple hidden>
+    <div id="prog"><i></i></div>
+    <div id="status">Aguardando arquivos.</div>
+  </div>
+</div></header>
+
+<style>
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));border-bottom:1px solid var(--line);background:var(--bg)}
+#stats div{padding:12px 16px;border-right:1px solid var(--line)}
+#stats b{display:block;font-size:26px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+#stats span{font-size:13px;color:var(--mut)}
+#stats .u{box-shadow:inset 0 3px 0 var(--acc)}#stats .u b{color:var(--acc)}
+#stats .s{box-shadow:inset 0 3px 0 var(--sys-line)}#stats .s b{color:var(--sys-ink)}
+</style>
+<section id="stats" class="wrap" style="max-width:none;padding:0"></section>
+
+<style>
+#ctl{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
+#ctl .wrap{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding-top:10px;padding-bottom:10px}
+.seg{display:inline-flex;border:1px solid var(--line);background:var(--bg)}
+.seg button{border:0;background:none;padding:8px 14px;min-height:40px;font-weight:600;font-size:14px;color:var(--ink)}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button small{font-weight:500;opacity:.75;margin-left:4px;font-variant-numeric:tabular-nums}
+.seg button:hover{background:var(--pan)}
+.seg button[aria-pressed=true],.seg button.u[aria-pressed=true]{background:var(--acc);color:var(--on-acc)}
+.seg button.s[aria-pressed=true]{background:var(--sys);color:var(--sys-ink);box-shadow:inset 0 0 0 1px var(--sys-line),inset 0 -3px 0 var(--acc)}
+#q{flex:1 1 240px;padding:9px 12px;border:1px solid var(--line);background:var(--bg);font-size:16px;min-height:40px}
+#q:focus,.rng input:focus,.fld select:focus{border-color:var(--acc);outline:none}
+.fld{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--mut)}
+.fld select{border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px;font-size:14px;min-height:40px;max-width:250px}
+.rng{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--mut);flex-wrap:wrap}
+.rng input{border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:7px 8px;font-size:14px;min-height:40px}
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:5px 10px;font-size:13px;border-radius:99px;min-height:32px}
+.chip:hover{border-color:var(--acc)}
+.chip[aria-pressed=true]{background:var(--acc);color:var(--on-acc);border-color:var(--acc)}
+.chip small{opacity:.7;margin-left:4px}
+.lbl{font-size:12px;color:var(--mut);font-weight:600;margin-right:2px}
+</style>
+<nav id="ctl"><div class="wrap">
+  <div class="seg" role="group" aria-label="Tipo de evento">
+    <button data-k="all" aria-pressed="true" title="Todos os eventos">Tudo<small id="cAll"></small></button>
+    <button data-k="u" class="u" aria-pressed="false" title="Ações diretas de quem usa o aparelho: abrir app, desbloquear, digital, comandos, buscas, chamadas…">Usuário<small id="cU"></small></button>
+    <button data-k="s" class="s" aria-pressed="false" title="Atividade automática do sistema, serviços, rede e diagnóstico">Sistema<small id="cS"></small></button>
+  </div>
+  <input id="q" type="search" placeholder="Buscar no log ou na tradução (ex.: whatsapp, digital, E8:11:32)…" autocomplete="off">
+  <label class="fld" title="Fuso em que todas as datas e horas são exibidas e exportadas."><span>Fuso</span><select id="tz"></select></label>
+  <label class="fld" title="Fuso usado para interpretar logs que não informam fuso (sem Z, UTC nem offset como -0300)."><span>Logs sem fuso em</span><select id="tzSrc"></select></label>
+  <div class="rng"><span>De</span><input type="datetime-local" step="1" id="dFrom"><span>até</span><input type="datetime-local" step="1" id="dTo"></div>
+  <div class="acts"><button class="b" id="bReset">Limpar filtros</button><button class="b" id="bCsv">Copiar CSV</button><button class="b pri" id="bCsvDl">Baixar CSV</button></div>
+  <div style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px 18px">
+    <div class="chips" id="devChips"><span class="lbl">Dispositivos</span></div>
+    <div class="chips" id="tagChips"><span class="lbl">Marcadores</span></div>
+  </div>
+</div></nav>
+
+<style>
+#histo{padding-top:14px;padding-bottom:4px}
+#histo .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+#histo h2{font-size:20px}
+#histo .leg{font-size:13px;color:var(--mut)}
+#histo .leg i{display:inline-block;width:10px;height:10px;margin:0 4px 0 10px;vertical-align:-1px}
+#hs{display:block;width:100%;height:120px;cursor:pointer;margin-top:6px;background:var(--card);border:1px solid var(--line)}
+#hax{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);gap:10px}
+</style>
+<section id="histo" class="wrap">
+  <div class="top"><h2 id="hTitle">Volume de eventos no tempo</h2><span class="leg"><i style="background:var(--acc)"></i>Usuário<i style="background:var(--sys-bar)"></i>Sistema · clique numa barra para aproximar</span></div>
+  <canvas id="hs"></canvas>
+  <div id="hax"><span></span><span></span></div>
+</section>
+
+<style>
+#main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,420px);gap:20px;padding-bottom:30px}
+@media(max-width:1100px){#main{grid-template-columns:minmax(0,1fr)}}
+#list{border:1px solid var(--line);height:62vh;min-height:360px;overflow:auto;position:relative;background:var(--bg)}
+#list .sp{position:relative}
+.row,#lhead{--cols:178px 110px 74px minmax(0,.95fr) minmax(0,1.05fr);display:grid;grid-template-columns:var(--cols);gap:10px;align-items:center;padding:0 10px}
+.row{position:absolute;left:0;right:0;height:30px;border-bottom:1px solid var(--line);font-size:13px;white-space:nowrap;cursor:pointer}
+.row:hover{background:var(--pan)}
+.row.sel{background:var(--sel);box-shadow:inset 3px 0 0 var(--acc)}
+.row .t{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;font-variant-numeric:tabular-nums}
+.row .t em{color:var(--acc);font-style:normal}
+.row .d{overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--sys-ink)}
+.row .tr{overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-weight:500}
+.row .tr.gen{color:var(--mut);font-weight:400;font-style:italic}
+.row .m{overflow:hidden;text-overflow:ellipsis;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;color:var(--mut)}
+.k{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;line-height:1.5}
+.k.u{background:var(--acc);color:var(--on-acc)}
+.k.s{background:var(--sys);color:var(--sys-ink);box-shadow:inset 0 0 0 1px var(--sys-line)}
+.tg{font-family:Inter,system-ui,sans-serif;font-size:10.5px;color:var(--sys-ink);border:1px solid var(--line);padding:0 5px;margin-right:6px}
+#lhead{padding-top:7px;padding-bottom:7px;font-size:12px;font-weight:700;color:var(--mut);border:1px solid var(--line);border-bottom:0;background:var(--card);text-transform:uppercase;letter-spacing:.04em}
+#lhead .trh{color:var(--acc)}
+#count{font-size:13px;color:var(--mut);margin:14px 0 6px}
+@media(max-width:760px){.row,#lhead{--cols:150px 64px minmax(0,1fr) minmax(0,1fr)}.row .d,#lhead .d{display:none}}
+@media(max-width:560px){.row,#lhead{--cols:140px 64px minmax(0,1fr)}.row .m,#lhead .m{display:none}}
+#empty{padding:40px 20px;color:var(--mut);text-align:center}
+</style>
+<style>
+aside{display:flex;flex-direction:column;gap:16px}
+.card{border:1px solid var(--line);background:var(--card)}
+.card h2{font-size:16px;padding:11px 14px;border-bottom:1px solid var(--line);box-shadow:inset 3px 0 0 var(--acc)}
+.card .in{padding:12px 14px}
+#det .in{font-size:14px}
+.trad{background:rgba(242,201,0,.08);border-left:3px solid var(--acc);padding:10px 12px;margin:0 0 12px}
+.trad .lbl{display:block;color:var(--acc);text-transform:uppercase;letter-spacing:.06em;font-size:11px;font-weight:700}
+.trad p{margin:3px 0 0;font-size:16px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.trad.gen p{color:var(--mut);font-weight:500;font-style:italic}
+.trad small{display:block;color:var(--mut);margin-top:6px;font-size:12px}
+#det dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0 0 10px}
+#det dt{color:var(--mut);font-size:13px}#det dd{margin:0;overflow-wrap:anywhere}
+#det .sub{color:var(--mut);font-size:12.5px}
+#ctx{background:var(--bg);border:1px solid var(--line);padding:8px;overflow:auto;max-height:220px;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;line-height:1.45;white-space:pre;color:var(--mut)}
+#ctx .hl{background:var(--hl);color:var(--ink);font-weight:600}
+.corr{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.corr input{width:70px;border:1px solid var(--line);background:var(--bg);padding:7px;font-size:16px}
+.near{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:8px}
+.near h3{font-size:13px;margin:0 0 4px}
+.near h3.cu{color:var(--acc)}.near h3.cs{color:var(--sys-ink)}
+.near ol{margin:0;padding:0;list-style:none;font-size:12px;max-height:260px;overflow:auto}
+.near li{padding:4px 0;border-bottom:1px solid var(--line);cursor:pointer;overflow-wrap:anywhere}
+.near li:hover{background:var(--pan)}
+.near li b{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:500;color:var(--acc)}
+.near li i{color:var(--sys-ink);font-style:normal;font-weight:600}
+.near li .nm{display:block;color:var(--mut);font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11px}
+#links .in{font-size:13px}
+#links table{width:100%;border-collapse:collapse}
+#links td,#links th{text-align:left;padding:5px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+#links th{font-size:12px;color:var(--mut)}
+#links button{border:0;background:none;padding:0;color:var(--acc);font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;text-decoration:underline;text-align:left;overflow-wrap:anywhere}
+#links button:hover{color:var(--acc-h)}
+#files .in{font-size:13px;max-height:220px;overflow:auto}
+#files li{overflow-wrap:anywhere}
+summary{cursor:pointer;color:var(--acc)}
+</style>
+<main id="main" class="wrap">
+  <div>
+    <div id="count">Nenhum evento carregado.</div>
+    <div id="lhead"><span id="thTime">Data e hora</span><span class="d">Dispositivo</span><span>Tipo</span><span class="trh">O que significa</span><span class="m">Log original</span></div>
+    <div id="list"><div class="sp" id="sp"></div><div id="empty">Arraste o .zip ou a pasta de logs para começar.</div></div>
+  </div>
+  <aside>
+    <div class="card" id="det"><h2>Detalhe e correlação</h2><div class="in" id="detIn"><span style="color:var(--mut)">Clique num evento para ver o significado, a linha original, o contexto no arquivo e o que aconteceu nos outros dispositivos no mesmo intervalo.</span></div></div>
+    <div class="card" id="links"><h2>Elos entre dispositivos</h2><div class="in" id="linksIn"><span style="color:var(--mut)">Identificadores (MAC, IP, IMEI, e-mail, telefone, nome de aparelho) que aparecem em mais de um dispositivo.</span></div></div>
+    <div class="card" id="files"><h2>Arquivos processados</h2><div class="in" id="filesIn"><span style="color:var(--mut)">—</span></div></div>
+  </aside>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+{
+/*CORE-START*/
+const MON={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+
+// ---------- fusos horários (IANA, via Intl — respeita regras históricas, ex.: horário de verão no Brasil) ----------
+// Os eventos guardam sempre o instante real em UTC (e.t). Logs sem fuso guardam também o "horário de parede" (e.w),
+// que é convertido para UTC usando o fuso de origem escolhido (SRC_TZ). A exibição usa DISP_TZ.
+const TZ_PADRAO='America/Sao_Paulo';
+let DISP_TZ=TZ_PADRAO, SRC_TZ=TZ_PADRAO;
+const DTF=new Map(), OFFC=new Map();
+function calcOff(tz,t){ // diferença (ms) entre o horário de parede em tz e UTC no instante t
+  let f=DTF.get(tz);
+  if(!f){f=new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'});DTF.set(tz,f)}
+  const p={};for(const x of f.formatToParts(new Date(t)))p[x.type]=x.value;
+  return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour%24,+p.minute,+p.second)-t;
+}
+function offAt(tz,t){ // com cache por blocos de 15 min (transições de fuso caem em múltiplos de 15 min)
+  if(tz==='UTC'||!isFinite(t))return 0;
+  const k=Math.floor(t/900000);let c=OFFC.get(tz);if(!c){c=new Map();OFFC.set(tz,c)}
+  let v=c.get(k);if(v===undefined){v=calcOff(tz,k*900000);c.set(k,v)}
+  return v;
+}
+function wallToUtc(w,tz){ // horário de parede (codificado como ms "UTC") -> instante UTC real
+  if(tz==='UTC')return w;
+  let t=w-offAt(tz,w);const o=offAt(tz,t);if(w-o!==t)t=w-o;return t;
+}
+
+const RX=[
+  // ISO: 2024-09-02 14:04:29.00 -0300 | 2023-10-18T01:14:33Z | 2023-10-18 01:14:33 UTC
+  {k:'iso',re:/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?(?:\s?((?:Z|UTC|GMT)(?![A-Za-z])|[+-]\d{2}:?\d{2}(?![\d.])))?/},
+  // Sun Aug 13 21:30:21 2017 Z
+  {k:'dow',re:/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})(\s*(?:Z|UTC|GMT)(?![A-Za-z]))?/},
+  // syslog no início da linha: Sep  2 14:32:17
+  {k:'sys',re:/^\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?/},
+  // Android sem ano: 11-15 18:35:11.123
+  {k:'md',re:/(?<![\d\-:.])(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/},
+  // 11/15 19:27:16.467
+  {k:'ms',re:/(?<![\d\/])(\d{2})\/(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/}
+];
+// Carimbos numéricos explícitos em texto legível (só quando rotulados na linha):
+// FILETIME = intervalos de 100 ns desde 1601-01-01 UTC; Mac Absolute Time = segundos desde 2001-01-01 UTC.
+const RX_EPOCH=[
+  {k:'ft',re:/\bFILETIME\b[^\d\r\n]{0,16}(?:0x([0-9A-F]{15,16})\b|(\d{17,18})\b)/i},
+  {k:'mac',re:/\b(?:Mac\s?Absolute(?:\s?Time)?|CFAbsoluteTime|Cocoa\s?(?:Core\s?Data\s?)?(?:time(?:stamp)?|date)|NSDate|Apple\s?Absolute(?:\s?Time)?)\b[^\d\r\n]{0,16}(\d{8,10}(?:\.\d+)?)(?![\d.])/i}
+];
+const RX_EPOCH_HINT=/filetime|absolute|cocoa|nsdate/i;
+const FT_EPOCH_MS=11644473600000, MAC_EPOCH_S=978307200;
+function msPart(s){return s?Math.round(+('0.'+s)*1000):0}
+function offMin(z){if(!z)return null;if(/^[A-Z]/i.test(z))return 0;const m=z.replace(':','');const sg=m[0]==='-'?-1:1;return sg*(+m.slice(1,3)*60+ +m.slice(3,5))}
+const anoOk=y=>y>=1990&&y<=2035;
+// Retorna {t (UTC), y, z} para carimbos com fuso; {w (parede), y, z:0} sem fuso; {yl:{...}} sem ano.
+// z: 0 = sem fuso no log, 1 = Z/UTC/offset, 2 = FILETIME, 3 = Mac Absolute Time
+function parseTs(line){
+  let best=null,bi=1e9,bk=null;
+  for(const r of RX){const m=r.re.exec(line);if(m&&m.index<bi){bi=m.index;best=m;bk=r.k}}
+  if(RX_EPOCH_HINT.test(line))for(const r of RX_EPOCH){const m=r.re.exec(line);if(m&&m.index<bi){bi=m.index;best=m;bk=r.k}}
+  if(!best)return null;
+  const m=best;
+  if(bk==='iso'){
+    const y=+m[1],mo=+m[2]-1,d=+m[3];
+    if(!anoOk(y)||mo>11||d<1||d>31||+m[4]>23)return null;
+    const w=Date.UTC(y,mo,d,+m[4],+m[5],+m[6],msPart(m[7]));
+    const o=offMin(m[8]);
+    return o===null?{w,y,z:0}:{t:w-o*60000,y,z:1};
+  }
+  if(bk==='dow'){
+    const y=+m[6];if(!anoOk(y))return null;
+    const w=Date.UTC(y,MON[m[1].toLowerCase()],+m[2],+m[3],+m[4],+m[5]);
+    return m[7]?{t:w,y,z:1}:{w,y,z:0};
+  }
+  if(bk==='ft'){
+    const v=m[1]?parseInt(m[1],16):+m[2];const t=Math.round(v/1e4-FT_EPOCH_MS);
+    const y=new Date(t).getUTCFullYear();return anoOk(y)?{t,y,z:2}:null;
+  }
+  if(bk==='mac'){
+    const t=Math.round((+m[1]+MAC_EPOCH_S)*1000);
+    const y=new Date(t).getUTCFullYear();return anoOk(y)?{t,y,z:3}:null;
+  }
+  let mo,da;
+  if(bk==='sys'){mo=MON[m[1].toLowerCase()];da=+m[2]}else{mo=+m[1]-1;da=+m[2]}
+  if(mo<0||mo>11||da<1||da>31||+m[3]>23)return null;
+  return {yl:{mo,da,h:+m[3],mi:+m[4],s:+m[5],ms:msPart(m[6])}};
+}
+const USER_RE=/ACTIVITY_RESUMED|MOVE_TO_FOREGROUND|SCREEN_INTERACTIVE|KEYGUARD_HIDDEN|USER_INTERACTION|SHORTCUT_INVOCATION|WAKE_REASON_(?:FINGERPRINT|POWER|POWER_BUTTON)|Launch pkg|Launched app|Dismissed|Route SET|Arrived|Ignition (?:ON|OFF)|Remote command|Door (?:un)?lock|USB device mounted|\bcall(?:_log| history| started| ended)?\b|chamada|Capture JPEG|Recording (?:START|STOP)|Motors (?:START|STOP)|TAKEOFF|LANDING|Workout(?:Start|End|Stop)|Session (?:START|STOP|END)|action_(?:called_)?account_(?:add|remove)|action_set_password|Last Login|Logon|Logoff|\blogin\b|UserAssist|RecentDocs|TypedPaths|TypedURLs|RunMRU|OpenSave|LastVisited|SiriSearch|Enroll|fingerprint[^\n]{0,80}(?:auth|verif|identif|remov|delet)|com\.android\.systemui, |br\.com\.[a-z]+\.android, |Phonebook sync|Media.*play|Playback|\bplay(?:ed|ing)\b|Search(?:ed)? query|Steps |HeartRate|SpO2|\bNFC\b[^\n]{0,60}\b(?:pay|payment|transaction)|SpringBoard.*(?:activat|launch|unlock|foreground)|FrontBoard.*(?:launch|bootstrap)|lockstate|button (?:down|up|press)|unlocked by user|passcode entered|Touch ?ID|Face ?ID|Posted pkg/i;
+const TAGS=[
+  ['Rede',/\b(?:BT|BLE|Bluetooth|wi-?fi|wlan\d?|ssid|LTE|TCU|modem|network|socket|tcp|udp|dns|https?|IP=|OcuSync|RC connected|SYNC|cellular|baseband|bssid|rssi|hotspot|airdrop|netstats)\b|(?:[0-9A-F]{2}:){5}[0-9A-F]{2}/i],
+  ['Localização',/\blat=|\blon=|latitude|longitude|\bGNSS\b|\bGPS\b|location|HOME point|\bNAV\b|\bNFZ\b|geofence|-?\d{1,3}\.\d{5,}\s*\|\s*-?\d{1,3}\.\d{5,}/i],
+  ['Segurança',/security|login|logon|logoff|password|senha|passcode|\bauth|fingerprint|biometr|keyguard|\block(?:ed)?\b|unlock|account|credential|\bSAM\b|audit|encrypt|certificat|SECURITY/i],
+  ['Erro/Alerta',/<Error>|<Fault>|\bERROR\b|\bERR\b|\bWARN(?:ING)?\b|crash|\bfault|fail(?:ed|ure)?\b|exception|panic|bug_type|Low battery|Battery LOW/i],
+  ['Energia',/battery|bateria|BAT%|\bpower\b|charging|ignition|\bvolt/i],
+  ['Mídia/Arquivos',/photo|video|JPEG|\.JPG|\.MP4|media|file=|\bUSB\b|SDCARD|download/i],
+  ['Apps',/\b(?:com|br|net|org)\.[a-z0-9_]+\.[a-z0-9_.]+/i]
+];
+const ENT=[
+  ['MAC',/\b(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}\b/gi,v=>v.toUpperCase().replace(/-/g,':')],
+  ['IMEI',/IMEI[=: ]*(\d{15})/gi,null,1],
+  ['E-mail',/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,v=>v.toLowerCase()],
+  ['Telefone',/\+\d{4,}[x\d]{4,}/gi],
+  ['Nome de aparelho',/name="([^"]{3,40})"/gi,null,1],
+  ['IP',/(?:ip|addr|address|host|src|dst|gateway|dns|inet)[=: ]+((?:\d{1,3}\.){3}\d{1,3})\b/gi,null,1]
+];
+const MAC_NULO=/^(00:){5}00$|^(FF:){5}FF$/i;
+const RX_LINHAS=/\r?\n/;
+const RX_ANO_NO_CAMINHO=/(?:^|[^\d])(20\d{2})-\d{2}-\d{2}/;
+const IGN_DIRS=new Set(['crashreports','retired','baseband','com.apple.appstored','logs','log','data']);
+function deviceOf(path){
+  const seg=path.split('/').filter(Boolean);seg.pop();
+  for(let i=seg.length-1;i>=0;i--){if(!IGN_DIRS.has(seg[i].toLowerCase()))return seg[i]}
+  return '(raiz)';
+}
+// Processa um arquivo de texto. Retorna eventos (com yl pendentes) e anos vistos.
+function parseFile(text,fi,dev,ents){
+  const lines=text.split(RX_LINHAS);const ev=[];const years={};
+  for(let i=0;i<lines.length;i++){
+    const L=lines[i];if(L.length<10)continue;
+    const p=parseTs(L.length>600?L.slice(0,600):L);if(!p)continue;
+    const msg=L.trim().slice(0,500);
+    let tags=0;for(let j=0;j<TAGS.length;j++)if(TAGS[j][1].test(msg))tags|=1<<j;
+    const u=USER_RE.test(msg);
+    const e={t:p.t||0,w:p.w??null,f:fi,ln:i,d:dev,u,tags,msg,z:p.z||0,inf:false};
+    if(p.yl){e.yl=p.yl;e.inf=true}else{years[p.y]=(years[p.y]||0)+1}
+    for(const [kind,re,norm,grp] of ENT){re.lastIndex=0;let m;while((m=re.exec(msg))){let v=grp?m[grp]:m[0];if(norm)v=norm(v);if(kind==='MAC'&&MAC_NULO.test(v))continue;const key=kind+'|'+v;let o=ents.get(key);if(!o){o={kind,v,devs:new Set(),n:0};ents.set(key,o)}o.devs.add(dev);o.n++}}
+    ev.push(e);
+  }
+  return {ev,years,lines:lines.length};
+}
+function modeYear(obj){let b=null,bn=0;for(const y in obj)if(obj[y]>bn){bn=obj[y];b=+y}return b}
+function resolveYears(events,fileYears,devYears,fileMtimeYear){
+  for(const e of events){if(!e.yl)continue;
+    const fy=fileYears[e.f]||{};const fn=Object.values(fy).reduce((a,b)=>a+b,0);
+    const y=(fn>=20?modeYear(fy):null)||modeYear(devYears[e.d])||fileMtimeYear[e.f]||new Date().getFullYear();
+    const q=e.yl;e.w=Date.UTC(y,q.mo,q.da,q.h,q.mi,q.s,q.ms);delete e.yl}
+}
+// Converte para UTC os eventos sem fuso no log, usando o fuso de origem escolhido.
+function aplicarFusoOrigem(events){for(const e of events)if(e.w!==null)e.t=wallToUtc(e.w,SRC_TZ)}
+/*CORE-END*/
+
+/*TRADUCAO-START*/
+// ===== Tradução de eventos para português simples =====
+// Regras ordenadas do mais específico para o mais genérico, agrupadas por categoria.
+// Cada grupo tem um "portão" barato (regex ou bits de marcador) que evita testar regras sem chance de casar.
+// Fidelidade: só descreve o que está explícito na linha. Códigos sem documentação oficial
+// (ex.: códigos de resultado da Samsung) aparecem literalmente: "(código: M)".
+const FALLBACK='Evento técnico sem tradução específica';
+const PRIV_TXT='Campo ocultado pelo iOS na coleta lógica (<private>)';
+const TB={rede:1,loc:2,seg:4,erro:8,energ:16,midia:32,apps:64}; // bits na mesma ordem de TAGS
+const APPS_CONHECIDOS={
+  'com.whatsapp':'WhatsApp','com.whatsapp.w4b':'WhatsApp Business','net.whatsapp.whatsapp':'WhatsApp','net.whatsapp.whatsappsmb':'WhatsApp Business',
+  'com.instagram.android':'Instagram','com.burbn.instagram':'Instagram','com.facebook.katana':'Facebook','com.facebook.facebook':'Facebook',
+  'com.facebook.orca':'Messenger','com.facebook.messenger':'Messenger','org.telegram.messenger':'Telegram','ph.telegra.telegraph':'Telegram',
+  'org.thoughtcrime.securesms':'Signal','org.whispersystems.signal':'Signal','com.zhiliaoapp.musically':'TikTok','com.ss.android.ugc.trill':'TikTok',
+  'com.twitter.android':'X (Twitter)','com.atebits.tweetie2':'X (Twitter)','com.snapchat.android':'Snapchat','com.toyopagroup.picaboo':'Snapchat',
+  'com.google.android.gm':'Gmail','com.google.gmail':'Gmail','com.android.chrome':'Chrome','com.google.chrome.ios':'Chrome','com.apple.mobilesafari':'Safari',
+  'com.google.android.apps.maps':'Google Maps','com.google.maps':'Google Maps','com.waze':'Waze','com.waze.iphone':'Waze','com.apple.maps':'Mapas (Apple)',
+  'com.ubercab':'Uber','com.ubercab.uberclient':'Uber','com.taxis99':'99','com.nu.production':'Nubank','com.picpay':'PicPay','com.mercadolibre':'Mercado Livre',
+  'br.com.bb.android':'Banco do Brasil','com.itau':'Itaú','br.com.intermedium':'Banco Inter','com.bradesco':'Bradesco','br.com.gabba.caixa':'Caixa',
+  'com.android.camera':'Câmera','com.android.camera2':'Câmera','com.sec.android.app.camera':'Câmera (Samsung)','com.apple.camera':'Câmera (iOS)',
+  'com.sec.android.gallery3d':'Galeria (Samsung)','com.google.android.apps.photos':'Google Fotos','com.apple.mobileslideshow':'Fotos (iOS)',
+  'com.android.dialer':'Telefone','com.google.android.dialer':'Telefone (Google)','com.samsung.android.dialer':'Telefone (Samsung)','com.apple.mobilephone':'Telefone (iOS)',
+  'com.google.android.apps.messaging':'Mensagens (Google)','com.samsung.android.messaging':'Mensagens (Samsung)','com.apple.mobilesms':'Mensagens (iOS)',
+  'com.android.systemui':'Interface do sistema (SystemUI)','com.apple.springboard':'Tela inicial do iOS (SpringBoard)','com.android.settings':'Configurações','com.apple.preferences':'Ajustes (iOS)',
+  'com.google.android.youtube':'YouTube','com.google.ios.youtube':'YouTube','com.spotify.music':'Spotify','com.spotify.client':'Spotify',
+  'com.samsung.android.spay':'Samsung Wallet','com.google.android.apps.walletnfcrel':'Google Wallet','com.apple.passbook':'Wallet (Apple)',
+  'com.samsung.android.app.watchmanager':'Galaxy Wearable','com.google.android.apps.fitness':'Google Fit','com.apple.health':'Saúde (Apple)',
+  'dji.go.v4':'DJI GO 4','dji.go.v5':'DJI Fly','com.dji.go':'DJI GO','com.dji.fly':'DJI Fly'
+};
+const X={ // extratores auxiliares, compilados uma única vez
+  rotuloApp:/\b(?:bundleID|bundle_id|bundleIdentifier|CFBundleIdentifier|packageName|package|pkg|app)\b["']?\s*[=:]?\s*["']?([A-Za-z][\w-]*(?:\.[\w-]+)+)/i,
+  pacote:/\b((?:com|br|net|org|io|me|tv|co|de|jp|uk|ru|cn|in|ai|app|air|dji|ph|ws|us)\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)/g,
+  pacoteSis:/^com\.apple\.(?:springboard|frontboard|runningboard|backboard)\b|^com\.android\.(?:server|internal)\b/i,
+  classe:/\.[A-Z]\w*(?:Activity|Service|Receiver|Provider|Fragment)$/,
+  mac:/\b(?:[0-9A-Fx]{2}[:-]){5}[0-9A-Fx]{2}\b/gi,
+  macNulo:/^(?:00:){5}00$|^(?:FF:){5}FF$|^(?:XX:){5}XX$/,
+  nome:/\b(?:name|device_?name|devicename|alias|remote_?name)\s*[=:]\s*(?:"([^"\r\n]{1,60})"|'([^'\r\n]{1,60})')/i,
+  ssid:/(?<![A-Za-z])SSID\s*(?:[=:]\s*)?["']([^"'\r\n]{1,40})["']|(?<![A-Za-z])SSID\s*[=:]\s*([^\s,;"'\]]{1,40})/i,
+  bssid:/\bBSSID\s*[=:]?\s*((?:[0-9A-Fx]{2}:){5}[0-9A-Fx]{2})/i,
+  coordA:/\blat(?:itude)?\s*[=:]\s*(-?\d{1,2}(?:\.\d+)?)[^\d\r\n-]{1,24}?\blo?ng?(?:itude)?\s*[=:]\s*(-?\d{1,3}(?:\.\d+)?)/i,
+  coordB:/(-?\d{1,2}\.\d{5,})\s*[|,;]\s*(-?\d{1,3}\.\d{5,})/,
+  arquivo:/([\w-][\w.-]{0,80}\.(?:jpe?g|heic|png|gif|dng|mp4|mov|3gp|avi|mkv|m4a|mp3|wav|aac|pdf|docx?|xlsx?|pptx?|txt|zip|rar|7z|apk|ipa|exe|lnk|csv))(?![\w])/i,
+  caminho:/([A-Za-z]:\\[^\t"|<>\r\n]+?|\\\\[^\t"|<>\r\n]+?|\{[0-9A-Fa-f-]{36}\}\\[^\t"|<>\r\n]+?|%\w+%\\[^\t"|<>\r\n]+?)(?=\s*\(\d+\)|\s{2,}|\s*[|;"]|\s*$)/,
+  url:/\b(?:https?|ftp):\/\/[^\s"'<>|]+|\bwww\.[^\s"'<>|]+/i,
+  usb:/Ven_([^&\\\s]+)&Prod_([^&\\\s]+)/i,
+  letra:/DosDevices\\([A-Z]:)/i,
+  proc:[/\b([A-Za-z][\w.-]{1,40})\[\d+\]/,/(?:^|\s)[VDIWEF]\/([\w.$-]{2,40})\s*\(/,/\s\d+\s+\d+\s+[VDIWEF]\s+([\w.$-]{2,40})\s*:/],
+  codigo:/\b(?:result(?:Code)?|resultado|res|ret|code|errCode|errorCode|error_code|acquiredInfo|vendorCode|reason|status)\s*[=:]\s*\(?\s*([A-Za-z0-9_-]{1,16})/i,
+  falha:/\b(?:fail(?:ed|ure|s)?|rejected|mismatch|not ?match(?:ed)?|denied|invalid|wrong|incorrect|unsuccessful|timed? ?out|refused|unable)\b/i,
+  ok:/\b(?:success(?:ful|fully)?|succeeded|matched|accepted|verified|passed|authenticated)\b/i,
+  valorMRU:/(?:RunMRU|TypedPaths)\b[\s:=]*(?!LastWrite)(\S[^\r\n]{0,79})$/i,
+  email:/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
+  tel:/\+\d{4,}[x\d]{4,}/i,
+  pct:/(\d{1,3}(?:[.,]\d+)?)\s*%/,
+  query:/\bquery\s*[=:]\s*(?:"([^"\r\n]{1,60})"|'([^'\r\n]{1,60})'|([^\s,;]{1,60}))/i,
+  destino:/\b(?:dest(?:ination)?|destino)\s*[=:]\s*(?:"([^"\r\n]{1,60})"|([^,;|\r\n]{1,60}))/i,
+  eta:/\b(?:ETA|arrival)\s*[=:]?\s*(\d{1,2}:\d{2}(?::\d{2})?)/i,
+  priv:/<private>/,
+  ligado:/\b(?:on|true|enabled?|STATE_ON|turn(?:ed|ing)? on|activated|started)\b/i,
+  desligado:/\b(?:off|false|disabled?|STATE_OFF|turn(?:ed|ing)? off|deactivated|stopped)\b/i
+};
+const lim=(s,n=70)=>{s=String(s).trim();return s.length>n?s.slice(0,n-1)+'…':s};
+function appDe(msg){
+  const r=X.rotuloApp.exec(msg);if(r)return limpaPkg(r[1]);
+  let primeiro=null;
+  for(const m of msg.matchAll(X.pacote)){const p=limpaPkg(m[1]);if(!primeiro)primeiro=p;if(!X.pacoteSis.test(p))return p}
+  return primeiro;
+}
+function limpaPkg(p){return p.replace(/[.\-_]+$/,'').replace(X.classe,'')}
+function nomeApp(p){if(!p)return null;const k=APPS_CONHECIDOS[p.toLowerCase()];return k?`${k} (${p})`:p}
+function appTxt(msg,pre=' no app '){const a=nomeApp(appDe(msg));return a?pre+a:''}
+function macDe(msg){for(const m of msg.matchAll(X.mac)){const v=m[0].toUpperCase().replace(/-/g,':');if(!X.macNulo.test(v))return v}return null}
+function nomeDe(msg){const m=X.nome.exec(msg);return m?lim(m[1]??m[2],50):null}
+function alvoDe(msg){const n=nomeDe(msg),mc=macDe(msg);return n&&mc?`"${n}" (MAC ${mc})`:n?`"${n}"`:mc?`MAC ${mc}`:null}
+function coordDe(msg){
+  const m=X.coordA.exec(msg)||X.coordB.exec(msg);if(!m)return null;
+  const la=+m[1],lo=+m[2];return Math.abs(la)<=90&&Math.abs(lo)<=180?`${m[1]}, ${m[2]}`:null;
+}
+function codigoDe(msg){const m=X.codigo.exec(msg);return m?` (código: ${m[1]})`:''}
+function resDe(msg){return X.falha.test(msg)?' — falha':X.ok.test(msg)?' — sucesso':''}
+function procDe(msg){for(const re of X.proc){const m=re.exec(msg);if(m)return m[1]}return null}
+function quemDe(msg){return nomeApp(appDe(msg))||procDe(msg)}
+function arquivoDe(msg){const m=X.caminho.exec(msg)||X.arquivo.exec(msg);return m?lim(m[1],80):null}
+function coordTxt(msg){const c=coordDe(msg);return c?` — posição ${c}`:''}
+const pctTxt=msg=>{const m=X.pct.exec(msg);return m?`: ${m[1]}%`:''};
+
+// Bluetooth / Wi-Fi: ações explícitas na linha
+const R_BT=/\bBluetooth\w*|\b(?:BT|BLE|BD_ADDR|bta?_\w+|btif\w*|A2DP|HFP|AVRCP|GATT|RFCOMM|L2CAP)\b/i;
+const R_WIFI=/\b(?:wi-?fi|wlan\d?|SSID|BSSID|supplicant|wpa_\w+|WifiStateMachine|WifiService|ClientModeImpl|WifiManager)\b/i;
+const R_CONN=/connect/i;
+const R_DISC=/\bdisconnect(?:ed|ing|ion)?\b|STATE_DISCONNECTED|\bDISCONNECTED\b|\blink (?:loss|lost)\b/i;
+const R_CONND=/\bconnected\b|\bSTATE_CONNECTED\b|\bconnection (?:established|complete)/i;
+const R_CONNING=/\bconnecting\b|\bconnect(?:ion)? (?:attempt|request)\b|STATE_CONNECTING/i;
+const R_UNPAIR=/\b(?:unpair(?:ed)?|unbond(?:ed)?|remove ?bond)\b/i;
+const R_BONDNONE=/\bBOND_NONE\b/;
+const R_PAIRED=/\b(?:paired|bonded|BOND_BONDED|pair(?:ing)? (?:success\w*|complete\w*))\b/i;
+const R_PAIRING=/\b(?:pairing|bonding|BOND_BONDING|pair(?:ing)? request)\b/i;
+const R_SCAN=/\b(?:scan(?:ning)?|discovery|inquiry|startDiscovery)\b/i;
+function acaoConexao(msg,rotulo,alvo){
+  if(R_CONN.test(msg)&&X.falha.test(msg))return `${rotulo}: falha ao conectar${alvo?' com '+alvo:''}`;
+  if(R_DISC.test(msg))return `${rotulo}: desconectou${alvo?' de '+alvo:''}`;
+  if(R_CONND.test(msg))return `${rotulo}: conectou${alvo?(rotulo==='Wi-Fi'?' à rede ':' ao dispositivo ')+alvo:''}`;
+  if(R_CONNING.test(msg))return `${rotulo}: tentando conectar${alvo?' a '+alvo:''}`;
+  if(R_UNPAIR.test(msg))return `${rotulo}: pareamento removido${alvo?' com '+alvo:''}`;
+  if(R_BONDNONE.test(msg))return `${rotulo}: sem pareamento (estado BOND_NONE)${alvo?' — '+alvo:''}`;
+  if(R_PAIRED.test(msg))return `${rotulo}: pareou${alvo?' com '+alvo:''}`;
+  if(R_PAIRING.test(msg))return `${rotulo}: solicitação/processo de pareamento${alvo?' com '+alvo:''}`;
+  if(R_SCAN.test(msg))return `${rotulo}: busca por ${rotulo==='Wi-Fi'?'redes':'dispositivos'} próximos`;
+  if(/\b(?:STATE_ON|turn(?:ed|ing)? on|enabled|powered on)\b/i.test(msg))return `${rotulo} ligado`;
+  if(/\b(?:STATE_OFF|turn(?:ed|ing)? off|disabled|powered off)\b/i.test(msg))return `${rotulo} desligado`;
+  return `Evento de ${rotulo}${alvo?' envolvendo '+alvo:''}`;
+}
+function alvoWifi(msg){
+  const s=X.ssid.exec(msg),b=X.bssid.exec(msg);const n=s?lim(s[1]??s[2],40):null;
+  return n&&b?`"${n}" (BSSID ${b[1].toUpperCase()})`:n?`"${n}"`:b?`BSSID ${b[1].toUpperCase()}`:null;
+}
+
+const PATH_CRASH=/CrashReports|\.ips$/i;
+const TRAD=[
+ {cat:'Veículo, drone e smartwatch',
+  gate:/Ignition|\bDoors?\b|Remote ?command|Phonebook|Contacts? sync|Calendar sync|Route ?SET|Arrived|TAKE ?OFF|LANDING|Landed|Motors?\b|HOME ?point|Capture|Recording|\bRC\b|Workout|Heart ?Rate|\bbpm\b|SpO2|Steps?\b|\bNFC\b|Session|\bRTH\b|Return.?to.?home|\bNFZ\b|(?:Samsung|Google|Apple|Garmin|Fitbit) ?(?:Pay|Wallet)|photo captured|take ?photo/i,
+  rules:[
+   [/\bIgnition\s*(?:[=:]\s*|turned\s+|switched\s+)?(ON|OFF|start(?:ed)?|stop(?:ped)?)\b/i,m=>/^(?:on|start)/i.test(m[1])?'Ignição ligada':'Ignição desligada'],
+   [/\bDoors?\s*(?:[=:]\s*)?(un)?lock(?:ed)?\b/i,(m,s)=>(m[1]?'Portas destravadas':'Portas travadas')+(/remote/i.test(s)?' (por comando remoto)':'')],
+   [/\bDoors?\s*(?:[=:]\s*)?(open(?:ed)?|clos(?:e|ed))\b/i,m=>/^open/i.test(m[1])?'Porta aberta':'Porta fechada'],
+   [/\bRemote ?command\b\s*(?:[:=]\s*"?([^",;|\r\n]{1,40}?)"?(?=[,;|]|\s{2,}|$))?/i,(m,s)=>`Comando remoto recebido pelo veículo${m[1]?': '+m[1].trim():''}${resDe(s)}`],
+   [/\b(?:Phonebook|Contacts?)\s*sync/i,(m,s)=>{const a=alvoDe(s);return `Sincronização da agenda de contatos (Phonebook sync)${a?' com '+a:''}${resDe(s)}`}],
+   [/\bCalendar\s*sync/i,(m,s)=>`Sincronização do calendário${resDe(s)}`],
+   [/\bRoute\s*SET\b/i,(m,s)=>{const d=X.destino.exec(s),e=X.eta.exec(s);return `Rota definida no navegador${d?' para '+lim(d[1]??d[2],50):''}${e?` (previsão de chegada ${e[1]})`:''}${coordTxt(s)}`}],
+   [/\bArrived\b/i,(m,s)=>`Chegada ao destino${coordTxt(s)}`],
+   [/\bTAKE ?OFF\b/i,(m,s)=>`Decolagem do drone${coordTxt(s)}`],
+   [/\b(?:LANDING|Landed)\b/i,(m,s)=>`Pouso do drone${coordTxt(s)}`],
+   [/\bMotors?\s*(?:[=:]\s*)?(START(?:ED)?|ON|ARMED|STOP(?:PED)?|OFF|DISARMED)\b/i,m=>/^(?:start|on|armed)/i.test(m[1])?'Motores ligados':'Motores desligados'],
+   [/\bHOME ?point\b/i,(m,s)=>`Ponto de retorno (HOME point) registrado${coordTxt(s)}`],
+   [/\bRTH\b|Return.?to.?home/i,'Retorno automático ao ponto de partida (RTH)'],
+   [/\bNFZ\b/i,'Aviso de zona de voo restrita (NFZ)'],
+   [/\bRC\s*(dis)?connected\b/i,m=>m[1]?'Controle remoto desconectado':'Controle remoto conectado'],
+   [/\bCapture\s*(?:JPEG|JPG|photo|DNG|RAW|image)\b|\bphoto\s*captured\b|\btake\s*photo\b/i,(m,s)=>{const f=X.arquivo.exec(s);return `Captura de foto${f?': '+lim(f[1],60):''}`}],
+   [/\bRecording\s*(?:[=:]\s*)?(START(?:ED)?|BEGIN|STOP(?:PED)?|END(?:ED)?)\b/i,(m,s,c)=>(/^(?:start|begin)/i.test(m[1])?'Início':'Fim')+' de gravação de vídeo'+(/drone|dji|mavic|phantom/i.test(c.dev)?' (câmera do drone)':'')],
+   [/\bWorkout\s*(Start(?:ed)?|Begin|End(?:ed)?|Stop(?:ped)?|Finish(?:ed)?|Pause[d]?|Resume[d]?)\b/i,(m,s)=>{const k=m[1].toLowerCase();const t=/^(?:start|begin)/.test(k)?'Início de treino':/^paus/.test(k)?'Treino pausado':/^resum/.test(k)?'Treino retomado':'Fim de treino';const ty=/\b(?:type|activity|tipo)\s*[=:]\s*"?([\w -]{2,30}?)"?(?=[,;|]|\s{2,}|$)/i.exec(s);return t+(ty?` (${ty[1].trim()})`:'')}],
+   [/\bHeart\s*Rate\b|\bbpm\b/i,(m,s)=>{const v=/(\d{2,3})\s*bpm|Heart\s*Rate\D{0,8}(\d{2,3})\b/i.exec(s);return `Medição de batimentos cardíacos${v?`: ${v[1]??v[2]} bpm`:''}`}],
+   [/\bSpO2\b/i,(m,s)=>{const v=/SpO2\D{0,8}(\d{2,3}(?:[.,]\d)?)/i.exec(s);return `Medição de oxigenação do sangue (SpO2)${v?`: ${v[1]}%`:''}`}],
+   [/\bSteps?\s*[=:]?\s*(\d{1,6})\b/i,m=>`Contagem de passos: ${m[1]}`],
+   [/\bNFC\b[^\r\n]{0,80}\b(?:pay(?:ment)?|transaction|HCE|purchase)\b|\b(?:payment|pagamento|transaction)\b[^\r\n]{0,80}\bNFC\b|\b(?:Samsung|Google|Apple|Garmin|Fitbit)\s?(?:Pay|Wallet)\b[^\r\n]{0,80}\b(?:transaction|payment|paid|tap|purchase)\b/i,(m,s)=>{const v=/\b(?:amount|valor|value)\s*[=:]\s*([^\s,;|]{1,20})/i.exec(s);return `Pagamento por aproximação (NFC)${v?' — valor '+v[1]:''}${resDe(s)}`}],
+   [/\bNFC\b/i,(m,s)=>X.ligado.test(s)&&!X.desligado.test(s)?'NFC ligado':X.desligado.test(s)&&!X.ligado.test(s)?'NFC desligado':'Evento de NFC (aproximação)'],
+   [/\bSession\s*(START|BEGIN|STOP|END)\b/i,m=>(/^(?:start|begin)/i.test(m[1])?'Início':'Fim')+` de sessão (${m[0]})`]
+  ]},
+ {cat:'Windows (RegRipper)',
+  gate:/Last Login|Last Logon|Logon|Logoff|Pwd (?:Reset|Fail)|Login Count|NetworkList|DateLastConnected|DateCreated|MountedDevices|USBSTOR|UserAssist|RecentDocs|TypedPaths|TypedURLs|RunMRU|OpenSave|LastVisited|DosDevices|Ven_/i,
+  rules:[
+   [/Pwd Fail/i,'Senha incorreta digitada na conta do Windows'],
+   [/Pwd Reset/i,'Senha da conta do Windows definida/redefinida'],
+   [/Login Count\s*[=:]\s*(\d+)/i,m=>`Total de logins registrados na conta do Windows: ${m[1]}`],
+   [/(?:fail\w*|invalid)[^\r\n]{0,20}log[io]n|log[io]n[^\r\n]{0,20}fail/i,'Falha de login no Windows'],
+   [/Last Login|Last Logon|\bLogon\b/i,(m,s)=>{const u=/\b(?:User(?:name)?|Account)\s*[=:]\s*([^\s,;\[]+)/i.exec(s);return `Login da conta no Windows${u?' (usuário '+u[1]+')':''}`}],
+   [/\bLogoff\b/i,'Logoff (saída) da conta no Windows'],
+   [/DateLastConnected/i,(m,s)=>`Perfil de rede Wi-Fi registrado — última conexão${(a=>a?' '+a:'')(alvoWifi(s))}`],
+   [/DateCreated/i,(m,s)=>`Perfil de rede Wi-Fi registrado — criação do perfil${(a=>a?' '+a:'')(alvoWifi(s))}`],
+   [/NetworkList/i,(m,s)=>`Perfil de rede Wi-Fi registrado${(a=>a?' '+a:'')(alvoWifi(s))}`],
+   [/USBSTOR|MountedDevices|DosDevices|Ven_\w/i,(m,s)=>{const u=X.usb.exec(s),l=X.letra.exec(s);return `Dispositivo USB conectado/registrado${u?` (${u[1].replace(/_/g,' ')} ${u[2].replace(/_/g,' ')})`:''}${l?' como unidade '+l[1]:''}`}],
+   [/UserAssist/i,(m,s)=>{const f=arquivoDe(s);return `Execução/abertura de programa pelo usuário (UserAssist)${f?': '+f:''}`}],
+   [/RecentDocs/i,(m,s)=>{const f=arquivoDe(s);return `Abertura recente de arquivo pelo usuário (RecentDocs)${f?': '+f:''}`}],
+   [/TypedPaths/i,(m,s)=>{const f=arquivoDe(s);const v=f||((x=>x?lim(x[1],80):null)(X.valorMRU.exec(s)));return `Caminho digitado pelo usuário no Explorer (TypedPaths)${v?': '+v:''}`}],
+   [/TypedURLs/i,(m,s)=>{const u=X.url.exec(s);return `URL digitada pelo usuário (TypedURLs)${u?': '+lim(u[0],80):''}`}],
+   [/RunMRU/i,(m,s)=>{const f=arquivoDe(s);const v=f||((x=>x?lim(x[1],80):null)(X.valorMRU.exec(s)));return `Comando digitado na janela Executar (RunMRU)${v?': '+v:''}`}],
+   [/OpenSave|LastVisited/i,(m,s)=>{const f=arquivoDe(s);return `Arquivo aberto/salvo por janela de diálogo (OpenSave/LastVisited)${f?': '+f:''}`}]
+  ]},
+ {cat:'Biometria e desbloqueio',
+  gate:/finger|enroll|touch ?id|face ?id|passcode|keyguard|SCREEN_|WAKE_REASON|lock ?state|unlock|biometr|\bFP\b|fp_|iris|screen\s*(?:turned\s*)?(?:on|off)/i,
+  rules:[
+   [/(?:finger(?:print)?|\bFP\b|biometr\w*|face|iris)[^\r\n]{0,80}?\benroll\w*|\benroll\w*\b[^\r\n]{0,80}?(?:finger|\bFP\b|face|iris)/i,(m,s)=>(/face/i.test(m[0])?'Cadastro de rosto (reconhecimento facial)':/iris/i.test(m[0])?'Cadastro de íris':'Cadastro de nova digital')+resDe(s)+codigoDe(s)],
+   [/\benroll\w*\b/i,(m,s)=>'Cadastro biométrico (enroll)'+resDe(s)+codigoDe(s)],
+   [/(?:finger(?:print)?|\bFP\b|face|iris)[^\r\n]{0,80}?\b(?:remov\w*|delet\w*)\b|\b(?:remov\w*|delet\w*)\b[^\r\n]{0,80}?(?:finger|\bFP\b)/i,(m,s)=>(/face/i.test(m[0])?'Remoção de rosto cadastrado':/iris/i.test(m[0])?'Remoção de íris cadastrada':'Remoção de digital')+resDe(s)+codigoDe(s)],
+   [/WAKE_REASON_FINGERPRINT/,'Tela acordada pelo sensor de digital'],
+   [/WAKE_REASON_POWER(?:_BUTTON)?\b/,'Tela acordada pelo botão liga/desliga'],
+   [/WAKE_REASON_(\w+)/,m=>`Tela acordada (motivo registrado: ${m[1]})`],
+   [/\bTouch ?ID\b/i,(m,s)=>'Uso do Touch ID (leitura de digital)'+appTxt(s)+resDe(s)+codigoDe(s)],
+   [/\bFace ?ID\b/i,(m,s)=>'Uso do Face ID (reconhecimento facial)'+appTxt(s)+resDe(s)+codigoDe(s)],
+   [/(?:finger(?:print)?|\bFP\b|biometr\w*)[^\r\n]{0,80}?(?:auth\w*|verif\w*|identif\w*|match\w*|acquired|prompt)|(?:auth\w*|verif\w*|identif\w*)[^\r\n]{0,80}?(?:finger|biometr)/i,(m,s)=>'Autenticação biométrica (digital)'+appTxt(s)+resDe(s)+codigoDe(s)],
+   [/(?:face|iris)[^\r\n]{0,40}?(?:auth\w*|unlock\w*|verif\w*)/i,(m,s)=>'Autenticação por reconhecimento facial/íris'+appTxt(s)+resDe(s)+codigoDe(s)],
+   [/\bKEYGUARD_HIDDEN\b|keyguard\s*(?:hidden|dismissed|gone)/i,'Tela desbloqueada (tela de bloqueio ocultada)'],
+   [/\bKEYGUARD_SHOWN\b|keyguard\s*(?:shown|showing|visible)/i,'Tela de bloqueio exibida'],
+   [/\bSCREEN_NON_INTERACTIVE\b|screen\s*(?:turned\s*)?off\b/i,'Tela desligada'],
+   [/\bSCREEN_INTERACTIVE\b|screen\s*(?:turned\s*)?on\b/i,'Tela ligada'],
+   [/passcode[^\r\n]{0,40}?(?:fail\w*|incorrect|wrong|invalid|mismatch)|(?:fail\w*|incorrect|wrong|invalid)[^\r\n]{0,40}?passcode/i,'Senha (código) do aparelho digitada incorretamente'],
+   [/passcode\s*(?:entered|accepted|success\w*|verified|valid)/i,'Senha (código) do aparelho digitada'],
+   [/unlocked by user|device unlocked|\bunlock(?:ed)?\b[^\r\n]{0,30}\b(?:device|screen|user)\b|SpringBoard[^\r\n]*unlock/i,'Aparelho desbloqueado'],
+   [/lock ?state\s*[=:]?\s*([\w-]+)?/i,m=>`Mudança no estado de bloqueio do aparelho${m[1]?` (estado: ${m[1]})`:''}`],
+   [/\bpasscode\b/i,(m,s)=>'Evento de senha (código) do aparelho'+codigoDe(s)],
+   [/\bfinger(?:print)?\b|biometr/i,(m,s)=>'Evento do sensor biométrico (digital)'+codigoDe(s)]
+  ]},
+ {cat:'Aplicativos e uso',
+  gate:(s,c)=>/ACTIVITY_|MOVE_TO_|Launch|SpringBoard|FrontBoard|bundleID|bug_type|Posted pkg|Dismissed|USER_INTERACTION|SHORTCUT_INVOCATION|PACKAGE_|package\s*(?:added|removed|replaced|installed|uninstalled)|install|action_(?:called_)?account|action_set_password|SiriSearch|Search(?:ed)?\s*query|search_query|\bcall|chamada|playback|\bplay(?:ed|ing)\b|media/i.test(s)||PATH_CRASH.test(c.path),
+  rules:[
+   [/\bbundleID\b|\bbug_type\b/i,(m,s,c)=>{const bt=/bug_type["']?\s*[:=]\s*["']?(\w+)/i.exec(s);if(!bt&&!PATH_CRASH.test(c.path))return null;const a=nomeApp(appDe(s));return (a?'Relatório de falha/execução do app '+a:'Relatório de falha/diagnóstico do sistema')+(bt?` (bug_type: ${bt[1]})`:'')}],
+   [/\b(?:ACTIVITY_RESUMED|MOVE_TO_FOREGROUND)\b|\bLaunch(?:ed)?\s*(?:pkg|app)\b|\bLaunching\b|FrontBoard[^\r\n]*(?:launch|bootstrap)|SpringBoard[^\r\n]*(?:activat|launch|foreground)/i,(m,s)=>{const a=nomeApp(appDe(s));return a?`Abriu ou trouxe o app ${a} para a tela`:'Abriu ou trouxe um app para a tela (nome do app não aparece na linha)'}],
+   [/\b(?:ACTIVITY_PAUSED|ACTIVITY_STOPPED|MOVE_TO_BACKGROUND)\b/,(m,s)=>{const a=nomeApp(appDe(s));return `App ${a||'(nome não aparece na linha)'} saiu da tela (foi para segundo plano)`}],
+   [/\bPosted pkg\b|notification[^\r\n]{0,20}\bposted\b/i,(m,s)=>'Notificação publicada'+appTxt(s,' pelo app ')],
+   [/\bDismissed\b/,(m,s)=>'Notificação/alerta dispensado (Dismissed)'+appTxt(s,' — app ')],
+   [/\bUSER_INTERACTION\b/,(m,s)=>'Interação do usuário'+appTxt(s,' com o app ')],
+   [/\bSHORTCUT_INVOCATION\b/,(m,s)=>'Atalho acionado'+appTxt(s)],
+   [/\bPACKAGE_REPLACED\b|package\s*replaced/i,(m,s)=>'Atualização de app'+appTxt(s,': ')],
+   [/\bPACKAGE_(?:FULLY_)?REMOVED\b|package\s*(?:removed|uninstalled)|\buninstall(?:ed)?\b/i,(m,s)=>'Remoção (desinstalação) de app'+appTxt(s,': ')],
+   [/\bPACKAGE_ADDED\b|package\s*(?:added|installed)|\binstalled\b[^\r\n]{0,30}\b(?:app|package|pkg)\b/i,(m,s)=>'Instalação de app'+appTxt(s,': ')],
+   [/action_(?:called_)?account_add/i,(m,s)=>{const e=X.email.exec(s);return 'Conta adicionada ao aparelho'+(e?': '+e[0]:'')}],
+   [/action_(?:called_)?account_remove/i,(m,s)=>{const e=X.email.exec(s);return 'Conta removida do aparelho'+(e?': '+e[0]:'')}],
+   [/action_set_password/i,'Senha de bloqueio definida ou alterada'],
+   [/SiriSearch|Search(?:ed)?\s*query|search_query/i,(m,s)=>{const q=X.query.exec(s);return 'Pesquisa feita pelo usuário'+(q?`: "${lim(q[1]??q[2]??q[3],50)}"`:'')}],
+   [/\bcall\s*(?:started|incoming|outgoing|answered)\b|chamada\s*(?:iniciada|recebida|efetuada)/i,(m,s)=>{const t=X.tel.exec(s);const k=/incoming|recebida/i.test(m[0])?'Chamada recebida':/outgoing|efetuada/i.test(m[0])?'Chamada efetuada':'Chamada iniciada';return k+(t?': '+t[0]:'')}],
+   [/\bcall\s*ended\b|chamada\s*encerrada/i,(m,s)=>{const d=/\bduration\s*[=:]\s*([\w:.]+)/i.exec(s);return 'Chamada encerrada'+(d?` (duração registrada: ${d[1]})`:'')}],
+   [/\bcall_log\b|\bcall history\b/i,(m,s)=>{const t=X.tel.exec(s);return 'Registro no histórico de chamadas'+(t?': '+t[0]:'')}],
+   [/\bplayback\b|\bmedia[^\r\n]{0,20}\bplay|\bplay(?:ed|ing)\b/i,(m,s)=>'Reprodução de mídia (áudio/vídeo)'+appTxt(s)]
+  ]},
+ {cat:'Contas e segurança',
+  gate:(s,c)=>(c.tags&TB.seg)!==0,
+  rules:[
+   [/\b(?:log ?in|sign ?in|signed in)\b/i,(m,s)=>(X.falha.test(s)?'Falha de login em conta':'Login (acesso) em conta')+appTxt(s)+((e=>e?' — '+e[0]:'')(X.email.exec(s)))],
+   [/\b(?:log ?out|logged out|sign ?out|signed out)\b/i,(m,s)=>'Saída (logout) de conta'+appTxt(s)],
+   [/password\s*(?:changed|reset|updated)|senha\s*alterada/i,'Senha alterada/redefinida']
+  ]},
+ {cat:'Rede e conexões',
+  gate:(s,c)=>(c.tags&TB.rede)!==0||/USB|netstats|BD_ADDR|DHCP|VPN/i.test(s),
+  rules:[
+   [/\bUSB\b[^\r\n]{0,40}?\b(?:un ?mount(?:ed)?|removed|detached|disconnected|ejected)\b/i,'Dispositivo USB desconectado/desmontado'],
+   [/\bUSB\s*device\s*mounted\b|\bUSB\b[^\r\n]{0,40}?\b(?:mounted|attached|connected|inserted)\b/i,(m,s)=>{const n=nomeDe(s);return 'Dispositivo USB conectado/montado'+(n?`: "${n}"`:'')}],
+   [/\bnetstats\b/i,(m,s)=>{const r=/\brx\w*\s*[=:]\s*(\d+)[^\r\n]*?\btx\w*\s*[=:]\s*(\d+)/i.exec(s);return 'Estatística de uso de dados de rede (netstats)'+appTxt(s,' — app ')+(r?` (rx=${r[1]}, tx=${r[2]})`:'')}],
+   [/airdrop/i,(m,s)=>{const a=alvoDe(s);return 'Evento de AirDrop (compartilhamento por proximidade)'+(a?' — '+a:'')}],
+   [/hotspot|tether\w*|SoftAp/i,(m,s)=>{const mc=macDe(s);if(/client|station|\bsta\b/i.test(s)&&R_CONND.test(s))return `Aparelho conectado ao ponto de acesso (hotspot)${mc?': MAC '+mc:''}`;if(R_DISC.test(s))return `Aparelho desconectado do ponto de acesso (hotspot)${mc?': MAC '+mc:''}`;return X.ligado.test(s)&&!X.desligado.test(s)?'Ponto de acesso (hotspot) ligado':X.desligado.test(s)&&!X.ligado.test(s)?'Ponto de acesso (hotspot) desligado':'Evento de ponto de acesso (hotspot)'}],
+   [R_BT,(m,s)=>acaoConexao(s,'Bluetooth',alvoDe(s))],
+   [R_WIFI,(m,s)=>acaoConexao(s,'Wi-Fi',alvoWifi(s))],
+   [/\bVPN\b/i,(m,s)=>R_DISC.test(s)?'VPN desconectada':R_CONND.test(s)?'VPN conectada':'Evento de VPN'],
+   [/\bDHCP\b[^\r\n]*?\b((?:\d{1,3}\.){3}\d{1,3})\b/i,m=>`Endereço IP obtido por DHCP: ${m[1]}`],
+   [/\b(?:LTE|cellular|baseband|modem|RIL|telephony|carrier)\b/i,'Evento da rede celular (modem/operadora)']
+  ]},
+ {cat:'Sistema Android/iOS',
+  gate:/BOOT|boot|shutdown|shutting|reboot|restart|power(?:ing)? off|factory|MASTER_CLEAR|wipe|erase all|airplane|\bSIM|ICCID|TIME_SET|TIMEZONE|time ?zone|time changed|date changed|clock|\bOTA\b|update/i,
+  rules:[
+   [/\bSYSTEM_BOOT\b|\b(?:LOCKED_)?BOOT_COMPLETED\b|\bboot(?:ing)?\s*(?:completed?|finished)\b|\bBooting\b|\bsystem boot\b/i,'Inicialização do sistema / adaptador'],
+   [/factory ?reset|MASTER_CLEAR|wipe ?data|erase all content/i,'Restauração de fábrica / apagamento de dados'],
+   [/\b(?:ACTION_REBOOT|reboot(?:ing|ed)?|restart(?:ing)? (?:system|device))\b/i,'Reinício do sistema'],
+   [/\b(?:ACTION_SHUTDOWN|shutdown|shutting down|power(?:ing)? off)\b/i,'Desligamento do sistema'],
+   [/airplane[_ ]?mode/i,(m,s)=>X.ligado.test(s)&&!X.desligado.test(s)?'Modo avião ligado':X.desligado.test(s)&&!X.ligado.test(s)?'Modo avião desligado':'Mudança no modo avião'],
+   [/\bSIM_STATE\w*|\bSIM card\b|\bICCID\b|\bsim(?:card)?\s*(?:removed|inserted|absent)\b/i,(m,s)=>{if(/\b(?:removed|absent)\b/i.test(s))return 'Chip (SIM) removido ou ausente';if(/\binserted\b/i.test(s))return 'Chip (SIM) inserido';const st=/\b(?:state|SIM_STATE)\s*[=:]?\s*([A-Z_]{3,})/.exec(s);return 'Evento do chip (SIM)'+(st?` (estado: ${st[1]})`:'')}],
+   [/\b(?:TIME_SET|TIMEZONE_CHANGED|time ?zone (?:changed|set)|time changed|date changed|clock (?:changed|set))\b/i,'Alteração da data/hora ou do fuso do aparelho'],
+   [/\b(?:OTA|software update|system update|firmware update)\b/i,'Atualização de sistema/firmware']
+  ]},
+ {cat:'Bateria e energia',
+  gate:(s,c)=>(c.tags&TB.energ)!==0||/low battery|battery low/i.test(s),
+  rules:[
+   [/Low battery|Battery\s*LOW|BATTERY_LOW/i,(m,s)=>'Bateria fraca'+pctTxt(s)],
+   [/\b(?:unplugged|ACTION_POWER_DISCONNECTED|POWER_DISCONNECTED|charger (?:disconnected|removed)|discharging)\b/i,(m,s)=>'Carregador desconectado'+(X.pct.test(s)?' — bateria'+pctTxt(s):'')],
+   [/\b(?:plugged|ACTION_POWER_CONNECTED|POWER_CONNECTED|charger connected|charging)\b/i,(m,s)=>'Carregador conectado (carregando)'+(X.pct.test(s)?' — bateria'+pctTxt(s):'')],
+   [/\b(?:battery saver|power ?save|low power mode)\b/i,(m,s)=>X.ligado.test(s)&&!X.desligado.test(s)?'Modo de economia de bateria ligado':X.desligado.test(s)&&!X.ligado.test(s)?'Modo de economia de bateria desligado':'Evento do modo de economia de bateria'],
+   [/\b(?:battery|bateria|BAT%?|level)\D{0,12}?(\d{1,3})\s*%/i,m=>`Nível de bateria registrado: ${m[1]}%`],
+   [/\bvolt\w*\D{0,8}(\d+(?:[.,]\d+)?)\s*V\b/i,m=>`Tensão elétrica registrada: ${m[1]} V`]
+  ]},
+ {cat:'Erros e alertas',
+  gate:(s,c)=>(c.tags&TB.erro)!==0,
+  rules:[
+   [/\bkernel panic\b|\bpanic\b/i,'Travamento grave do sistema (kernel panic)'],
+   [/\bANR\b/,(m,s)=>{const q=quemDe(s);return `${q?'App/processo '+q:'Um app'} travou e não respondeu (ANR)`}],
+   [/FATAL EXCEPTION|\bcrash(?:ed|ing)?\b|\bhas died\b|SIGSEGV|SIGABRT/i,(m,s)=>{const q=quemDe(s);return 'Falha (crash) '+(q?'do app/processo '+q:'de app/processo')}],
+   [/\bexception\b/i,(m,s)=>{const q=quemDe(s);return 'Exceção (erro de programa) registrada'+(q?' por '+q:'')}],
+   [/<Fault>/,(m,s)=>{const q=quemDe(s);return 'Falha grave (<Fault>) registrada'+(q?' por '+q:'')}],
+   [/<Error>|\bERROR\b|\bERR\b/,(m,s)=>{const q=quemDe(s);return 'Erro registrado'+(q?' por '+q:'')+codigoDe(s)}],
+   [/\bWARN(?:ING)?\b/,(m,s)=>{const q=quemDe(s);return 'Aviso (alerta) registrado'+(q?' por '+q:'')}],
+   [/\bfail(?:ed|ure)?\b|\bfault\b/i,(m,s)=>{const q=quemDe(s);return 'Falha registrada'+(q?' por '+q:'')+codigoDe(s)}]
+  ]},
+ {cat:'Localização',
+  gate:(s,c)=>(c.tags&TB.loc)!==0,
+  rules:[
+   [/geofence/i,(m,s)=>(/\b(?:enter(?:ed)?|entry)\b/i.test(s)?'Entrada em área delimitada (geofence)':/\b(?:exit(?:ed)?|left|leave)\b/i.test(s)?'Saída de área delimitada (geofence)':'Evento de área delimitada (geofence)')+coordTxt(s)],
+   [/\b(?:GPS|GNSS)\b[^\r\n]{0,30}\b(?:lost|no fix)\b/i,'Sinal de GPS perdido'],
+   [/\b(?:GPS|GNSS)\b[^\r\n]{0,30}\b(?:fix|lock(?:ed)?)\b/i,(m,s)=>'Sinal de GPS obtido'+coordTxt(s)],
+   [/location[^\r\n]{0,40}\b(?:request\w*|access\w*|update\w*)\b/i,(m,s)=>'Solicitação/atualização de localização'+appTxt(s,' pelo app ')+coordTxt(s)],
+   [/[\s\S]/,(m,s)=>{const c=coordDe(s);return c?`Posição registrada: ${c}`:null}]
+  ]},
+ {cat:'Mídia e arquivos',
+  gate:(s,c)=>(c.tags&TB.midia)!==0,
+  rules:[
+   [/\bdownload(?:ed)?\b[^\r\n]{0,40}\b(?:complete\w*|finished|success\w*)\b/i,(m,s)=>{const f=arquivoDe(s);return 'Download concluído'+(f?': '+f:'')}],
+   [/\bdownload/i,(m,s)=>{const f=arquivoDe(s);return 'Evento de download'+(f?': '+f:'')}],
+   [/MediaScanner|media ?scan/i,'Indexação de arquivos de mídia (MediaScanner)'],
+   [/\bSD ?CARD\b[^\r\n]{0,30}\b(un ?mount\w*|removed|eject\w*|mount\w*|inserted)\b/i,m=>/^(?:un|removed|eject)/i.test(m[1])?'Cartão de memória removido/desmontado':'Cartão de memória montado'],
+   [/\b(?:saved|created|written|new file|added)\b/i,(m,s)=>{const f=X.arquivo.exec(s);return f?'Arquivo salvo/criado: '+lim(f[1],60):null}]
+  ]}
+];
+const TRAD_CATEGORIAS=TRAD.map(g=>g.cat);
+// Traduz uma linha de log. tags = bits de marcador; dev = nome do dispositivo; path = caminho do arquivo.
+function traduzirEvento(msg,tags=0,dev='',path=''){
+  const c={tags,dev,path};
+  for(const g of TRAD){
+    if(!(typeof g.gate==='function'?g.gate(msg,c):g.gate.test(msg)))continue;
+    for(const [re,fn] of g.rules){
+      const m=re.exec(msg);if(!m)continue;
+      const r=typeof fn==='string'?fn:fn(m,msg,c);
+      if(r)return X.priv.test(msg)?r+' · parte do texto ocultada pelo iOS (<private>)':r;
+    }
+  }
+  if(X.priv.test(msg))return PRIV_TXT;
+  const mk=[];for(let j=0;j<TAGS.length;j++)if(tags&(1<<j))mk.push(TAGS[j][0]);
+  return FALLBACK+(mk.length?` (marcador: ${mk.join(', ')})`:'');
+}
+const traducaoGenerica=s=>s.startsWith(FALLBACK)||s===PRIV_TXT;
+/*TRADUCAO-END*/
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=(n,w=2)=>String(n).padStart(w,'0');
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function fmtW(w,ms){const d=new Date(w);return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`+(ms?'.'+pad(d.getUTCMilliseconds(),3):'')}
+const fmt=(t,ms)=>fmtW(t+offAt(DISP_TZ,t),ms);          // no fuso de exibição
+const fmtUTC=t=>fmtW(t,true)+' UTC';
+function fmtOff(o){const m=Math.round(o/60000),a=Math.abs(m);return 'UTC'+(m<0?'−':'+')+pad(Math.floor(a/60))+':'+pad(a%60)}
+const toLocalInput=t=>fmt(t).replace(' ','T');
+const fromLocalInput=s=>{if(!s)return null;const m=s.match(/(\d+)-(\d+)-(\d+)T(\d+):(\d+)(?::(\d+))?/);return m?wallToUtc(Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0)),DISP_TZ):null};
+
+// ---------- seletor de fuso ----------
+const TZS=[
+  ['America/Sao_Paulo','Brasília (America/Sao_Paulo)'],['UTC','UTC'],
+  ['America/Noronha','Fernando de Noronha (America/Noronha)'],['America/Manaus','Amazonas (America/Manaus)'],
+  ['America/Cuiaba','Mato Grosso (America/Cuiaba)'],['America/Rio_Branco','Acre (America/Rio_Branco)'],
+  ['America/New_York','Nova York (America/New_York)'],['America/Los_Angeles','Los Angeles (America/Los_Angeles)'],
+  ['Europe/Lisbon','Lisboa (Europe/Lisbon)'],['Europe/London','Londres (Europe/London)'],
+  ['Europe/Berlin','Europa Central (Europe/Berlin)'],['Asia/Shanghai','China (Asia/Shanghai)'],['Asia/Tokyo','Tóquio (Asia/Tokyo)']
+].filter(([z])=>{try{new Intl.DateTimeFormat('en-US',{timeZone:z});return true}catch{return false}});
+try{const lz=Intl.DateTimeFormat().resolvedOptions().timeZone;if(lz&&!TZS.some(z=>z[0]===lz))TZS.push([lz,`Este computador (${lz})`])}catch{}
+const tzCurto=z=>z==='America/Sao_Paulo'?'Brasília':z==='UTC'?'UTC':z.split('/').pop().replace(/_/g,' ');
+const ZDESC=['sem fuso','Z/UTC/offset','FILETIME','Mac Absolute Time'];
+
+let FILES=[],DEVS=[],EVENTS=[],ENTS=new Map(),VIEW=[],SKIPPED=[];
+const S={kind:'all',q:'',from:null,to:null,devs:new Set(),tags:0,sel:null};
+const status=(s,p)=>{$('#status').textContent=s;const pr=$('#prog');if(p==null){pr.style.display='none'}else{pr.style.display='block';pr.firstChild.style.width=(p*100).toFixed(1)+'%'}};
+const tick=()=>new Promise(r=>setTimeout(r,0));
+
+// ---------- tradução (sob demanda, com cache no evento) ----------
+function tr(e){let s=e.tr;if(s===undefined){s=traduzirEvento(e.msg,e.tags,DEVS[e.d],FILES[e.f].path);e.tr=s}return s}
+function trn(e){let s=e.trn;if(s===undefined){s=norm(tr(e));e.trn=s}return s}
+let trJob=0;
+function pretraduzir(){ // traduz em segundo plano, em blocos, para a busca ficar instantânea
+  const job=++trJob;let i=0;
+  const passo=()=>{if(job!==trJob)return;const fim=Math.min(EVENTS.length,i+5000);for(;i<fim;i++)tr(EVENTS[i]);if(i<EVENTS.length)setTimeout(passo,0)};
+  setTimeout(passo,0);
+}
+
+// ---------- coleta de arquivos ----------
+async function walkEntry(entry,out,prefix=''){
+  if(entry.isFile){await new Promise(r=>entry.file(f=>{out.push({path:prefix+entry.name,file:f});r()},r))}
+  else if(entry.isDirectory){const rd=entry.createReader();let batch;do{batch=await new Promise(r=>rd.readEntries(r,()=>r([])));for(const c of batch)await walkEntry(c,out,prefix+entry.name+'/')}while(batch.length)}
+}
+function isBinary(u8){const n=Math.min(u8.length,8192);let z=0;for(let i=0;i<n;i++)if(u8[i]===0)z++;return z>n*0.01}
+const RX_ZIP=/\.zip$/i, RX_ZIP_LIXO=/(^|\/)(__MACOSX|\.DS_Store)/;
+async function expand(items){ // items: {path,file}
+  const out=[];
+  for(const it of items){
+    if(RX_ZIP.test(it.path)){
+      if(!window.JSZip){SKIPPED.push(it.path+' (biblioteca de zip indisponível — descompacte e arraste a pasta)');continue}
+      status('Abrindo '+it.path+'…',0);
+      const zip=await JSZip.loadAsync(it.file);
+      zip.forEach((p,z)=>{if(!z.dir&&!RX_ZIP_LIXO.test(p))out.push({path:p,zip:z,size:z._data&&z._data.uncompressedSize,mtime:z.date})});
+    }else out.push({path:it.path,file:it.file,size:it.file.size,mtime:new Date(it.file.lastModified)});
+  }
+  return out;
+}
+async function readText(it){
+  if(it.size>90*1024*1024)return {skip:'muito grande ('+Math.round(it.size/1048576)+' MB)'};
+  const u8=it.zip?await it.zip.async('uint8array'):new Uint8Array(await it.file.arrayBuffer());
+  if(isBinary(u8))return {skip:'binário (ex.: hive de registro bruto)'};
+  return {text:new TextDecoder('utf-8').decode(u8)};
+}
+function ordenar(){EVENTS.sort((a,b)=>a.t-b.t||a.f-b.f||a.ln-b.ln);for(let i=0;i<EVENTS.length;i++)EVENTS[i]._i=i}
+async function ingest(items){
+  const t0=performance.now();
+  SKIPPED=[];
+  const list=await expand(items);
+  // remove pasta raiz comum
+  const firsts=new Set(list.map(x=>x.path.split('/')[0]));
+  const strip=firsts.size===1&&list.every(x=>x.path.includes('/'))?[...firsts][0]+'/':'';
+  const fileYears=[],devYears={},mtY=[];let all=[];
+  for(let i=0;i<list.length;i++){
+    const it=list[i];const path=it.path.slice(strip.length);
+    status(`Lendo ${i+1}/${list.length}: ${path}`,i/list.length);await tick();
+    let r;try{r=await readText(it)}catch(err){r={skip:'erro ao ler'}}
+    if(r.skip){SKIPPED.push(path+' — '+r.skip);continue}
+    const dev=deviceOf(path);let di=DEVS.indexOf(dev);if(di<0){DEVS.push(dev);di=DEVS.length-1}
+    const fi=FILES.length;
+    const res=parseFile(r.text,fi,di,ENTS);
+    FILES.push({path,dev:di,text:r.text,n:res.ev.length,lines:res.lines});
+    fileYears[fi]=res.years;mtY[fi]=it.mtime?it.mtime.getFullYear():null;
+    const fy=path.match(RX_ANO_NO_CAMINHO);if(fy)res.years[fy[1]]=(res.years[fy[1]]||0)+1;
+    const dy=devYears[di]||(devYears[di]={});for(const y in res.years)dy[y]=(dy[y]||0)+res.years[y];
+    for(const e of res.ev)all.push(e);
+  }
+  status('Ordenando '+all.length.toLocaleString('pt-BR')+' eventos…',1);await tick();
+  resolveYears(all,fileYears,devYears,mtY);
+  aplicarFusoOrigem(all);
+  EVENTS=EVENTS.concat(all);ordenar();
+  status(`Pronto: ${all.length.toLocaleString('pt-BR')} eventos de ${list.length-SKIPPED.length} arquivos em ${((performance.now()-t0)/1000).toFixed(1)} s.`+(SKIPPED.length?` ${SKIPPED.length} ignorados.`:''),null);
+  buildChips();renderFiles();renderLinks();apply();pretraduzir();
+}
+
+// ---------- filtros ----------
+function apply(keepScroll){
+  const terms=S.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const nterms=terms.map(norm);
+  const out=[];let cu=0,cs=0;
+  for(const e of EVENTS){
+    if(S.from!=null&&e.t<S.from)continue;if(S.to!=null&&e.t>S.to)continue;
+    if(S.devs.size&&!S.devs.has(e.d))continue;
+    if(S.tags&&!(e.tags&S.tags))continue;
+    if(terms.length){ // cada termo precisa aparecer no log bruto OU na tradução (sem acento)
+      const m=e.msg.toLowerCase();let ok=true;
+      for(let k=0;k<terms.length;k++){if(m.includes(terms[k])||trn(e).includes(nterms[k]))continue;ok=false;break}
+      if(!ok)continue;
+    }
+    if(e.u)cu++;else cs++;
+    if(S.kind==='u'&&!e.u)continue;if(S.kind==='s'&&e.u)continue;
+    out.push(e);
+  }
+  VIEW=out;
+  const n=v=>' '+v.toLocaleString('pt-BR');
+  $('#cAll').textContent=EVENTS.length?n(cu+cs):'';$('#cU').textContent=EVENTS.length?n(cu):'';$('#cS').textContent=EVENTS.length?n(cs):'';
+  $('#empty').style.display=out.length?'none':'block';
+  if(EVENTS.length&&!out.length)$('#empty').textContent='Nenhum evento com esses filtros.';
+  $('#sp').style.height=out.length*30+'px';
+  if(!keepScroll)$('#list').scrollTop=0;
+  renderView();
+}
+function renderView(){ // redesenha sem refiltrar (ex.: troca do fuso de exibição)
+  $('#count').textContent=EVENTS.length?`${VIEW.length.toLocaleString('pt-BR')} de ${EVENTS.length.toLocaleString('pt-BR')} eventos`+(VIEW.length?` · ${fmt(VIEW[0].t)} → ${fmt(VIEW[VIEW.length-1].t)} (${tzCurto(DISP_TZ)})`:''):'Nenhum evento carregado.';
+  $('#thTime').textContent=`Data e hora (${tzCurto(DISP_TZ)})`;
+  drawRows();drawHisto();renderStats();
+}
+const TAGN=TAGS.map(t=>t[0]);
+function buildChips(){
+  const cnt=DEVS.map(()=>0);for(const e of EVENTS)cnt[e.d]++;
+  $('#devChips').innerHTML='<span class="lbl">Dispositivos</span>'+DEVS.map((d,i)=>`<button class="chip" data-d="${i}" aria-pressed="${S.devs.has(i)}">${esc(d)}<small>${cnt[i].toLocaleString('pt-BR')}</small></button>`).join('');
+  const tc=TAGN.map(()=>0);for(const e of EVENTS)for(let j=0;j<TAGN.length;j++)if(e.tags&(1<<j))tc[j]++;
+  $('#tagChips').innerHTML='<span class="lbl">Marcadores</span>'+TAGN.map((n,j)=>`<button class="chip" data-t="${j}" aria-pressed="${!!(S.tags&(1<<j))}">${esc(n)}<small>${tc[j].toLocaleString('pt-BR')}</small></button>`).join('');
+}
+function renderStats(){
+  if(!EVENTS.length){$('#stats').innerHTML='';return}
+  let u=0,inf=0;for(const e of VIEW){if(e.u)u++;if(e.inf)inf++}
+  const it=[['',FILES.length,'arquivos lidos'],['',DEVS.length,'dispositivos'],['',VIEW.length.toLocaleString('pt-BR'),'eventos no filtro'],['u',u.toLocaleString('pt-BR'),'uso do usuário'],['s',(VIEW.length-u).toLocaleString('pt-BR'),'sistema'],['',inf.toLocaleString('pt-BR'),'com ano inferido (*)'],['',SKIPPED.length,'arquivos ignorados']];
+  $('#stats').innerHTML=it.map(([c,b,s])=>`<div class="${c}"><b>${b}</b><span>${s}</span></div>`).join('');
+}
+
+// ---------- lista virtual ----------
+function drawRows(){
+  const L=$('#list');const top=L.scrollTop,h=L.clientHeight;
+  const a=Math.max(0,Math.floor(top/30)-10),b=Math.min(VIEW.length,Math.ceil((top+h)/30)+10);
+  let html='';
+  for(let i=a;i<b;i++){const e=VIEW[i];
+    const tg=TAGN.filter((_,j)=>e.tags&(1<<j)).map(n=>`<span class="tg">${n}</span>`).join('');
+    const t=tr(e),tx=esc(t);
+    html+=`<div class="row${S.sel===e?' sel':''}" style="top:${i*30}px" data-i="${i}"><span class="t">${fmt(e.t,true)}${e.inf?'<em title="ano inferido"> *</em>':''}</span><span class="d">${esc(DEVS[e.d])}</span><span><span class="k ${e.u?'u':'s'}">${e.u?'Usuário':'Sistema'}</span></span><span class="tr${traducaoGenerica(t)?' gen':''}" title="${tx}">${tx}</span><span class="m">${tg}${esc(e.msg)}</span></div>`}
+  $('#sp').innerHTML=html;
+}
+
+// ---------- histograma ----------
+let HB=null;
+function drawHisto(){
+  const c=$('#hs'),W=c.clientWidth,H=c.clientHeight,dpr=devicePixelRatio||1;
+  c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);
+  if(!VIEW.length){HB=null;$('#hax').innerHTML='<span></span>';return}
+  const lo=VIEW[0].t,hi=VIEW[VIEW.length-1].t+1,n=Math.max(20,Math.min(160,Math.floor(W/7)));
+  const w=(hi-lo)/n,U=new Array(n).fill(0),Sy=new Array(n).fill(0);
+  for(const e of VIEW){const k=Math.min(n-1,Math.floor((e.t-lo)/w));(e.u?U:Sy)[k]++}
+  let mx=0;for(let i=0;i<n;i++)mx=Math.max(mx,U[i]+Sy[i]);const sc=v=>v?Math.log10(v+1)/Math.log10(mx+1)*(H-4):0;
+  const cs=getComputedStyle(document.documentElement);
+  const cU=cs.getPropertyValue('--acc').trim()||'#F2C900',cS=cs.getPropertyValue('--sys-bar').trim()||'#52525B';
+  const bw=W/n;
+  for(let i=0;i<n;i++){const tot=U[i]+Sy[i];if(!tot)continue;const ht=sc(tot),hu=ht*U[i]/tot;
+    g.fillStyle=cS;g.fillRect(i*bw+.5,H-ht,Math.max(1,bw-1),ht-hu);g.fillStyle=cU;g.fillRect(i*bw+.5,H-hu,Math.max(1,bw-1),hu)}
+  HB={lo,w,n,bw};
+  $('#hax').innerHTML=`<span>${fmt(lo)}</span><span>escala log · ${fmtDur(w)} por barra · ${esc(tzCurto(DISP_TZ))}</span><span>${fmt(hi)}</span>`;
+}
+function fmtDur(ms){const s=ms/1000;if(s<120)return s.toFixed(0)+' s';if(s<7200)return (s/60).toFixed(0)+' min';if(s<172800)return (s/3600).toFixed(1)+' h';if(s<5e7)return (s/86400).toFixed(0)+' dias';return (s/31536000).toFixed(1)+' anos'}
+
+// ---------- detalhe ----------
+function lineOf(fi,ln,r){const F=FILES[fi];if(!F.arr)F.arr=F.text.split(RX_LINHAS);const a=Math.max(0,ln-r),b=Math.min(F.arr.length,ln+r+1);return {a,rows:F.arr.slice(a,b)}}
+function fusoDoLog(e){
+  if(e.z===1)return 'informado no próprio log (Z/UTC/offset) e convertido para UTC';
+  if(e.z===2)return 'FILETIME do Windows (100 ns desde 1601-01-01 UTC) convertido para UTC';
+  if(e.z===3)return 'Mac Absolute Time da Apple (segundos desde 2001-01-01 UTC) convertido para UTC';
+  return `não informado no log; interpretado como horário de ${SRC_TZ} (ajuste em “Logs sem fuso em”)`;
+}
+function showDetail(e){
+  S.sel=e;drawRows();
+  const F=FILES[e.f];const {a,rows}=lineOf(e.f,e.ln,6);
+  const tg=TAGN.filter((_,j)=>e.tags&(1<<j)).join(', ')||'—';
+  const win=+($('#win')?.value||5);
+  const t=tr(e),gen=traducaoGenerica(t);
+  $('#detIn').innerHTML=`<div class="trad${gen?' gen':''}"><span class="lbl">O que significa</span><p>${esc(t)}</p><small>Tradução automática por regras, só com o que está escrito na linha. Confira sempre o log original abaixo.</small></div>
+    <dl>
+    <dt>Data e hora</dt><dd class="mono">${fmt(e.t,true)} <span class="sub">${esc(tzCurto(DISP_TZ))} · ${fmtOff(offAt(DISP_TZ,e.t))}</span>${e.inf?' <span class="sub">(ano inferido)</span>':''}</dd>
+    <dt>UTC</dt><dd class="mono">${fmtUTC(e.t)}</dd>
+    <dt>Fuso no log</dt><dd class="sub">${esc(fusoDoLog(e))}</dd>
+    <dt>Dispositivo</dt><dd><b>${esc(DEVS[e.d])}</b></dd>
+    <dt>Tipo</dt><dd><span class="k ${e.u?'u':'s'}">${e.u?'Uso do usuário':'Sistema'}</span></dd>
+    <dt>Marcadores</dt><dd>${esc(tg)}</dd>
+    <dt>Arquivo</dt><dd class="mono">${esc(F.path)} : linha ${e.ln+1}</dd></dl>
+    <div id="ctx">${rows.map((r,i)=>`<span${a+i===e.ln?' class="hl"':''}>${esc(String(a+i+1).padStart(6)+'  '+r.slice(0,300))}</span>`).join('\n')}</div>
+    <div class="corr"><b>Correlacionar</b><span>±</span><input id="win" type="number" min="1" value="${win}" aria-label="Janela em minutos"><span>min</span><button class="b pri" id="bCorr">Filtrar todos os dispositivos</button></div>
+    <div id="nearBox"></div>`;
+  renderNear(e,win);
+  $('#win').oninput=()=>renderNear(e,+$('#win').value||5);
+  $('#bCorr').onclick=()=>{const w=(+$('#win').value||5)*60000;S.from=e.t-w;S.to=e.t+w;S.devs.clear();S.kind='all';S.tags=0;S.q='';$('#q').value='';syncCtl();buildChips();apply();scrollToEvent(e)};
+}
+function renderNear(e,win){
+  const w=win*60000;let lo=0,hi=EVENTS.length;while(lo<hi){const m=(lo+hi)>>1;EVENTS[m].t<e.t-w?lo=m+1:hi=m}
+  const U=[],Sx=[],devs=new Set();
+  for(let i=lo;i<EVENTS.length&&EVENTS[i].t<=e.t+w;i++){const x=EVENTS[i];if(x===e)continue;if(x.d!==e.d)devs.add(x.d);(x.u?U:Sx).push(x)}
+  const li=arr=>arr.slice(0,60).map(x=>`<li data-k="${x._i}"><b>${fmt(x.t).slice(11)}</b> · <i>${esc(DEVS[x.d])}</i> — ${esc(tr(x))}<span class="nm">${esc(x.msg.slice(0,120))}</span></li>`).join('')||'<li style="cursor:auto;color:var(--mut)">nada</li>';
+  $('#nearBox').innerHTML=`<div style="font-size:13px;color:var(--mut)">${U.length+Sx.length} eventos em ±${win} min; outros dispositivos ativos: <b style="color:var(--acc)">${[...devs].map(d=>esc(DEVS[d])).join(', ')||'nenhum'}</b></div>
+   <div class="near"><div><h3 class="cu">Usuário (${U.length})</h3><ol>${li(U)}</ol></div><div><h3 class="cs">Sistema (${Sx.length})</h3><ol>${li(Sx)}</ol></div></div>`;
+}
+function scrollToEvent(e){const i=VIEW.indexOf(e);if(i>=0){$('#list').scrollTop=Math.max(0,i*30-120);drawRows()}}
+
+function renderFiles(){
+  const per={};FILES.forEach(f=>{(per[f.dev]=per[f.dev]||[]).push(f)});
+  $('#filesIn').innerHTML=DEVS.map((d,i)=>`<b>${esc(d)}</b><ul style="margin:2px 0 8px;padding-left:18px">${(per[i]||[]).filter(f=>f.n).sort((a,b)=>b.n-a.n).slice(0,12).map(f=>`<li>${esc(f.path.split('/').pop())} <span style="color:var(--mut)">${f.n.toLocaleString('pt-BR')}</span></li>`).join('')}${(per[i]||[]).filter(f=>f.n).length>12?'<li style="color:var(--mut)">…</li>':''}</ul>`).join('')+(SKIPPED.length?`<details><summary>${SKIPPED.length} ignorados</summary><ul style="padding-left:18px">${SKIPPED.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></details>`:'');
+}
+function renderLinks(){
+  const rows=[...ENTS.values()].filter(o=>o.devs.size>1).sort((a,b)=>b.devs.size-a.devs.size||b.n-a.n).slice(0,40);
+  $('#linksIn').innerHTML=rows.length?`<table><thead><tr><th>Tipo</th><th>Valor</th><th>Dispositivos</th></tr></thead><tbody>${rows.map(o=>`<tr><td>${esc(o.kind)}</td><td><button data-v="${esc(o.v)}">${esc(o.v)}</button></td><td>${[...o.devs].map(d=>esc(DEVS[d])).join(', ')}</td></tr>`).join('')}</tbody></table><p style="color:var(--mut);margin:8px 0 0">Clique num valor para ver todos os eventos que o citam.</p>`:'<span style="color:var(--mut)">Nenhum identificador em comum entre dispositivos.</span>';
+}
+function syncCtl(){
+  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===S.kind));
+  $('#dFrom').value=S.from!=null?toLocalInput(S.from):'';$('#dTo').value=S.to!=null?toLocalInput(S.to):'';
+}
+
+// ---------- CSV ----------
+function csvTexto(arr){
+  const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
+  const head='data_hora;fuso;data_hora_utc;dispositivo;tipo;marcadores;traducao;arquivo;linha;ano_inferido;fuso_no_log;evento';
+  const out=[head];
+  for(const e of arr)out.push([fmt(e.t,true),DISP_TZ,fmtUTC(e.t),DEVS[e.d],e.u?'Usuario':'Sistema',TAGN.filter((_,j)=>e.tags&(1<<j)).join('|'),tr(e),FILES[e.f].path,e.ln+1,e.inf?'sim':'nao',e.z?ZDESC[e.z]:'sem fuso (assumido '+SRC_TZ+')',e.msg].map(q).join(';'));
+  return out.join('\r\n');
+}
+
+// ---------- eventos da UI ----------
+const tzOpts=TZS.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('');
+$('#tz').innerHTML=tzOpts;$('#tzSrc').innerHTML=tzOpts;$('#tz').value=DISP_TZ;$('#tzSrc').value=SRC_TZ;
+$('#thTime').textContent=`Data e hora (${tzCurto(DISP_TZ)})`;
+$('#tz').onchange=()=>{DISP_TZ=$('#tz').value;syncCtl();renderView();if(S.sel)showDetail(S.sel)};
+$('#tzSrc').onchange=()=>{SRC_TZ=$('#tzSrc').value;if(!EVENTS.length)return;aplicarFusoOrigem(EVENTS);ordenar();apply();if(S.sel){showDetail(S.sel);scrollToEvent(S.sel)}};
+const drop=$('#drop');
+['dragenter','dragover'].forEach(t=>document.addEventListener(t,ev=>{ev.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(t=>document.addEventListener(t,ev=>{ev.preventDefault();if(t==='drop'||!ev.relatedTarget)drop.classList.remove('over')}));
+document.addEventListener('drop',async ev=>{
+  const items=[];const dt=ev.dataTransfer;
+  const ents=[...(dt.items||[])].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+  if(ents.length){for(const en of ents)await walkEntry(en,items)}else for(const f of dt.files)items.push({path:f.name,file:f});
+  if(items.length)ingest(items);
+});
+$('#bFiles').onclick=()=>$('#inFiles').click();$('#bDir').onclick=()=>$('#inDir').click();
+$('#inFiles').onchange=e=>{const it=[...e.target.files].map(f=>({path:f.name,file:f}));e.target.value='';if(it.length)ingest(it)};
+$('#inDir').onchange=e=>{const it=[...e.target.files].map(f=>({path:f.webkitRelativePath||f.name,file:f}));e.target.value='';if(it.length)ingest(it)};
+document.querySelector('.seg').onclick=ev=>{const b=ev.target.closest('button');if(!b)return;S.kind=b.dataset.k;syncCtl();apply()};
+let qt;$('#q').oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{S.q=$('#q').value;apply()},250)};
+$('#dFrom').onchange=()=>{S.from=fromLocalInput($('#dFrom').value);apply()};
+$('#dTo').onchange=()=>{S.to=fromLocalInput($('#dTo').value);apply()};
+$('#bReset').onclick=()=>{Object.assign(S,{kind:'all',q:'',from:null,to:null,tags:0});S.devs.clear();$('#q').value='';syncCtl();buildChips();apply()};
+$('#devChips').onclick=ev=>{const b=ev.target.closest('[data-d]');if(!b)return;const i=+b.dataset.d;S.devs.has(i)?S.devs.delete(i):S.devs.add(i);b.setAttribute('aria-pressed',S.devs.has(i));apply()};
+$('#tagChips').onclick=ev=>{const b=ev.target.closest('[data-t]');if(!b)return;S.tags^=1<<+b.dataset.t;b.setAttribute('aria-pressed',!!(S.tags&(1<<+b.dataset.t)));apply()};
+$('#list').addEventListener('scroll',()=>requestAnimationFrame(drawRows));
+$('#list').onclick=ev=>{const r=ev.target.closest('.row');if(r)showDetail(VIEW[+r.dataset.i])};
+$('#detIn').addEventListener('click',ev=>{const li=ev.target.closest('li[data-k]');if(li){const e=EVENTS[+li.dataset.k];showDetail(e);scrollToEvent(e)}});
+$('#linksIn').onclick=ev=>{const b=ev.target.closest('button[data-v]');if(!b)return;S.q=b.dataset.v;$('#q').value=S.q;S.from=S.to=null;S.devs.clear();S.kind='all';S.tags=0;syncCtl();buildChips();apply()};
+$('#hs').onclick=ev=>{if(!HB)return;const r=ev.target.getBoundingClientRect();const k=Math.floor((ev.clientX-r.left)/HB.bw);S.from=Math.floor(HB.lo+k*HB.w);S.to=Math.ceil(HB.lo+(k+1)*HB.w);syncCtl();apply()};
+$('#bCsv').onclick=async()=>{
+  if(!VIEW.length){status('Nada para copiar.');return}
+  const n=Math.min(VIEW.length,50000);
+  try{await navigator.clipboard.writeText(csvTexto(VIEW.slice(0,n)));status(`CSV com ${n.toLocaleString('pt-BR')} linhas copiado — cole no Excel/Sheets.`+(VIEW.length>n?' Para todas as linhas use “Baixar CSV”.':''))}
+  catch{status('O navegador bloqueou a cópia (comum em arquivo local). Use “Baixar CSV”.')}
+};
+$('#bCsvDl').onclick=()=>{
+  if(!VIEW.length){status('Nada para exportar.');return}
+  status(`Gerando CSV com ${VIEW.length.toLocaleString('pt-BR')} linhas…`);
+  setTimeout(()=>{
+    const blob=new Blob(['\ufeff'+csvTexto(VIEW)],{type:'text/csv;charset=utf-8'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    a.download='linha-do-tempo-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.csv';
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+    status(`CSV com ${VIEW.length.toLocaleString('pt-BR')} linhas baixado.`);
+  },20);
+};
+new ResizeObserver(()=>{drawHisto();drawRows()}).observe($('#list'));
+window.LTF={traduzirEvento,parseTs,TRAD_CATEGORIAS}; // para testes no console
+}
+</script>
+</body>
+</html>

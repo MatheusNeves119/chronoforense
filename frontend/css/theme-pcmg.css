@@ -1,0 +1,71 @@
+/* Identidade cromática sóbria preto/dourado (sem brasões ou marcas oficiais). */
+:root {
+  color-scheme: dark;
+
+  --bg: #0A0A0B;
+  --card: #121215;
+  --pan: #1C1C21;
+  --pan-2: #24242A;
+  --line: #2D2D34;
+  --line-strong: #3F3F46;
+
+  --ink: #F4F4F5;
+  --mut: #A1A1AA;
+  --faint: #71717A;
+
+  --acc: #F2C900;
+  --acc-h: #D9B300;
+  --on-acc: #0A0A0B;
+  --sel: rgba(242, 201, 0, .10);
+  --sel-strong: rgba(242, 201, 0, .18);
+  --hl: rgba(242, 201, 0, .28);
+
+  --sys: #2E2E36;
+  --sys-ink: #E4E4E7;
+  --sys-bar: #52525B;
+
+  --forte: #F2C900;
+  --moderado: #D4A017;
+  --fraco: #71717A;
+  --critico: #F87171;
+  --aviso: #FBBF24;
+  --info: #93C5FD;
+  --ok: #86EFAC;
+
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "Consolas", "SFMono-Regular", Menlo, monospace;
+  --radius: 4px;
+  --row-h: 26px;
+  --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--acc);
+}
+
+* { box-sizing: border-box; min-width: 0; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/1.45 var(--font);
+  scrollbar-color: var(--line-strong) var(--card);
+}
+
+::selection { background: var(--acc); color: var(--on-acc); }
+
+a { color: var(--acc); }
+
+code, kbd, .mono { font-family: var(--mono); font-size: 12px; }
+
+kbd {
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  padding: 0 4px;
+  background: var(--pan);
+  color: var(--ink);
+}
+
+:focus-visible { outline: none; box-shadow: var(--focus); }
+
+[hidden] { display: none !important; }
